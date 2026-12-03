@@ -26,10 +26,10 @@ export default async function SignalDetailPage({
     return (
       <>
         <Header />
-        <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
+        <main id="main-content" className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
           <DataStatusBanner source={snapshot.source} updatedAt={snapshot.updatedAt} />
           <p className="text-ink-300">Data sinyal tidak tersedia.</p>
-          <Link href="/" className="mt-4 inline-block font-mono text-xs text-accent hover:underline">
+          <Link href="/signals" className="mt-4 inline-block font-mono text-xs text-accent hover:underline">
             ← Kembali ke feed
           </Link>
         </main>
@@ -67,12 +67,12 @@ export default async function SignalDetailPage({
   });
 
   return (
-    <>
-      <Header />
-      <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
+      <>
+        <Header />
+      <main id="main-content" className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
         <DataStatusBanner source={snapshot.source} updatedAt={snapshot.updatedAt} />
         <Link
-          href="/"
+          href="/signals"
           className="mb-6 inline-flex items-center gap-1 font-mono text-xs text-ink-400 transition-colors hover:text-ink-200"
         >
           ← Kembali ke feed
@@ -92,7 +92,7 @@ export default async function SignalDetailPage({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-2xl font-semibold tracking-tight text-ink-100 sm:text-3xl">
+                <h1 className="page-title">
                   {signal.symbol}
                 </h1>
                 <span

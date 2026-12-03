@@ -24,12 +24,6 @@ export default async function MarketsPage() {
 
   return (
     <>
-      <a
-        href="#market-main"
-        className="sr-only z-[100] rounded bg-base-800 p-3 text-ink-100 focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:outline focus:outline-2 focus:outline-signal-long"
-      >
-        Lewati ke konten utama
-      </a>
       <Header />
       <MarketDashboard
         activeSignals={activeSignals}

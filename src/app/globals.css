@@ -20,6 +20,18 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+@layer components {
+  .page-title {
+    @apply text-3xl font-semibold tracking-tight text-ink-100;
+  }
+
+  @screen sm {
+    .page-title {
+      @apply text-4xl;
+    }
+  }
+}
+
 /* subtle selection */
 ::selection {
   background: #b8f00033;

@@ -5,14 +5,14 @@ export default function MethodPage() {
   return (
     <>
       <Header />
-      <main className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
+      <main id="main-content" className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
         {/* Title & Philosophy */}
         <div className="border-b border-base-700 pb-8">
           <div className="inline-flex items-center gap-2 rounded-full border border-base-700 bg-base-800/60 px-3 py-1 font-mono text-xs text-ink-300">
             <span className="h-1.5 w-1.5 rounded-full bg-signal-long animate-pulse" />
             Metodologi Analisis
           </div>
-          <h1 className="mt-4 font-mono text-2xl font-semibold tracking-tight text-ink-100 sm:text-3xl">
+          <h1 className="page-title mt-4">
             20 Faktor Wajib Analisis
           </h1>
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-300 sm:text-base">

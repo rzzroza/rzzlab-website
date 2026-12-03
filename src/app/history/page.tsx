@@ -50,9 +50,9 @@ export default async function HistoryPage({
   return (
     <>
       <Header />
-      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+      <main id="main-content" className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
         <section className="mb-8 max-w-2xl">
-          <h1 className="text-2xl font-semibold tracking-tight text-ink-100 sm:text-3xl">
+          <h1 className="page-title">
             Riwayat sinyal
           </h1>
           <p className="mt-2 text-ink-300">

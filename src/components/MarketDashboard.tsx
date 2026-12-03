@@ -469,13 +469,13 @@ export function MarketDashboard({
       <div className="mb-7 flex flex-col gap-5 border-b border-base-700 pb-7 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="font-mono text-xs uppercase tracking-[0.2em] text-signal-long">Market universe / 01</p>
-          <h1 className="mt-3 text-3xl font-semibold tracking-tight text-ink-100 sm:text-4xl">Markets, in focus.</h1>
+          <h1 className="page-title mt-3">Markets, in focus.</h1>
           <p className="mt-3 max-w-2xl text-sm leading-6 text-ink-300 sm:text-base">
             Pantau hingga 250 aset berdasarkan peringkat kapitalisasi pasar. Pemantauan pasar terpisah dari setup trading aktif; bukan rekomendasi entry.
           </p>
         </div>
         <Link
-          href="/"
+          href="/signals"
           className="inline-flex min-h-11 items-center justify-center rounded-md border border-base-600 px-4 text-sm font-medium text-ink-100 transition-colors hover:border-signal-long/60 hover:bg-base-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal-long"
         >
           Lihat sinyal aktif <span className="ml-2 font-mono text-xs text-ink-300">{signalFeedAvailable ? activeSignals.length : "—"}</span>
