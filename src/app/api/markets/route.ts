@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { unstable_cache } from "next/cache";
 import type { MarketAsset, MarketsPayload } from "@/lib/market-types";
 import {
@@ -7,12 +8,23 @@ import {
 } from "@/lib/market-config";
 import { parseRetryAfterSeconds } from "@/lib/retry-after";
 import { isIsoDateTime } from "@/lib/iso-date";
+import { parseMarketQuery, queryMarkets } from "@/lib/market-query";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const CACHE_SECONDS = 60;
 const UPSTREAM_TIMEOUT_MS = 10_000;
+const LAST_KNOWN_GOOD_MAX_AGE_MS = 10 * 60_000;
+
+type CachedMarketUniverse = Pick<
+  MarketsPayload,
+  "source" | "currency" | "fetchedAt" | "requestedCount" | "pagesFetched" | "complete" | "assets"
+>;
+
+let lastKnownGood: { data: CachedMarketUniverse } | null = null;
+let inFlightUniverse: Promise<CachedMarketUniverse> | null = null;
+let upstreamCooldownUntil = 0;
 
 class MarketSourceError extends Error {
   constructor(
@@ -83,6 +95,15 @@ function toMarketAsset(value: unknown): MarketAsset | null {
 }
 
 async function fetchCoinGeckoPage(page: number): Promise<unknown[]> {
+  if (upstreamCooldownUntil > Date.now()) {
+    const retryAfterSeconds = Math.ceil((upstreamCooldownUntil - Date.now()) / 1000);
+    throw new MarketSourceError(
+      "Batas permintaan sumber data pasar sedang tercapai. Data terakhir tetap dapat digunakan.",
+      "rate_limited",
+      retryAfterSeconds
+    );
+  }
+
   let response: Response;
   try {
     response = await fetch(
@@ -109,6 +130,7 @@ async function fetchCoinGeckoPage(page: number): Promise<unknown[]> {
       response.headers.get("retry-after"),
       { fallbackSeconds: 60, minSeconds: 30, maxSeconds: 900 }
     );
+    upstreamCooldownUntil = Date.now() + retryAfterSeconds * 1000;
     console.warn(`[markets] CoinGecko rate limit reached on page ${page}`);
     throw new MarketSourceError(
       "Batas permintaan sumber data pasar sedang tercapai. Data terakhir tetap dapat digunakan.",
@@ -146,7 +168,7 @@ async function fetchCoinGeckoPage(page: number): Promise<unknown[]> {
 }
 
 const getCachedMarkets = unstable_cache(
-  async (): Promise<MarketsPayload> => {
+  async (): Promise<CachedMarketUniverse> => {
     // CoinGecko caps this endpoint at 250 assets per page; fetch the four pages
     // together so a cold cache fill stays within the existing request timeout.
     const pages = await Promise.all(
@@ -181,18 +203,107 @@ const getCachedMarkets = unstable_cache(
       assets,
     };
   },
-  ["coingecko-markets-top-1000-v1"],
+  ["coingecko-markets-top-1000-universe-v2"],
   { revalidate: CACHE_SECONDS, tags: ["coingecko-markets"] }
 );
 
-export async function GET() {
-  try {
-    const markets = await getCachedMarkets();
-    return Response.json(markets, {
-      headers: {
-        "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
-      },
+async function getMarketUniverse(): Promise<CachedMarketUniverse> {
+  if (inFlightUniverse) return inFlightUniverse;
+  inFlightUniverse = getCachedMarkets()
+    .then((data) => {
+      lastKnownGood = { data };
+      return data;
+    })
+    .finally(() => {
+      inFlightUniverse = null;
     });
+  return inFlightUniverse;
+}
+
+function buildPagePayload(
+  markets: CachedMarketUniverse,
+  params: URLSearchParams,
+  staleFallback: boolean,
+  retryAfterSeconds?: number
+): MarketsPayload {
+  const query = parseMarketQuery(params);
+  const page = queryMarkets(markets.assets, query);
+  const symbols = new Map<string, number>();
+  let advancing = 0;
+  let declining = 0;
+  let coveredMarketCap = 0;
+
+  for (const asset of markets.assets) {
+    const symbol = asset.symbol.toUpperCase();
+    symbols.set(symbol, (symbols.get(symbol) ?? 0) + 1);
+    if (asset.priceChange24h !== null && asset.priceChange24h > 0) advancing += 1;
+    if (asset.priceChange24h !== null && asset.priceChange24h < 0) declining += 1;
+    coveredMarketCap += asset.marketCap ?? 0;
+  }
+
+  return {
+    ...markets,
+    totalAssets: markets.assets.length,
+    filteredCount: page.filteredCount,
+    page: page.page,
+    pageSize: page.pageSize,
+    pageCount: page.pageCount,
+    staleFallback,
+    ...(staleFallback ? { retryAfterSeconds: retryAfterSeconds ?? 60 } : {}),
+    ambiguousSymbols: [...symbols.entries()].filter(([, count]) => count > 1).map(([symbol]) => symbol),
+    stats: { advancing, declining, coveredMarketCap },
+    assets: page.assets,
+  };
+}
+
+function etagFor(body: string): string {
+  return `"${createHash("sha256").update(body).digest("base64url")}"`;
+}
+
+function matchesEtag(header: string | null, etag: string): boolean {
+  if (!header) return false;
+  return header.split(",").some((candidate) => candidate.trim() === etag || candidate.trim() === "*");
+}
+
+function successResponse(payload: MarketsPayload, request: Request): Response {
+  const body = JSON.stringify(payload);
+  const etag = etagFor(body);
+  const cacheControl = payload.staleFallback
+    ? "public, max-age=3, s-maxage=10, stale-while-revalidate=60"
+    : "public, max-age=10, s-maxage=60, stale-while-revalidate=300";
+  const headers = {
+    "Cache-Control": cacheControl,
+    "Content-Type": "application/json; charset=utf-8",
+    ETag: etag,
+    Vary: "Accept-Encoding",
+  };
+
+  if (matchesEtag(request.headers.get("if-none-match"), etag)) {
+    return new Response(null, { status: 304, headers });
+  }
+  return new Response(body, { status: 200, headers });
+}
+
+export async function GET(request: Request) {
+  try {
+    const params = new URL(request.url).searchParams;
+    let markets: CachedMarketUniverse;
+    let staleFallback = false;
+    let fallbackRetryAfterSeconds: number | undefined;
+    try {
+      markets = await getMarketUniverse();
+    } catch (sourceError) {
+      const snapshot = lastKnownGood?.data;
+      const snapshotAge = snapshot ? Date.now() - Date.parse(snapshot.fetchedAt) : Number.POSITIVE_INFINITY;
+      if (!snapshot || !Number.isFinite(snapshotAge) || snapshotAge > LAST_KNOWN_GOOD_MAX_AGE_MS) throw sourceError;
+      markets = snapshot;
+      staleFallback = true;
+      fallbackRetryAfterSeconds = sourceError instanceof MarketSourceError
+        ? sourceError.retryAfterSeconds
+        : undefined;
+      console.warn("[markets] Serving last-known-good universe after source failure.");
+    }
+    return successResponse(buildPagePayload(markets, params, staleFallback, fallbackRetryAfterSeconds), request);
   } catch (error) {
     const isSourceError = error instanceof MarketSourceError;
     const code = isSourceError ? error.code : "upstream_unavailable";

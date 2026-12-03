@@ -24,16 +24,86 @@ import type {
   MarketsErrorPayload,
   MarketsPayload,
 } from "@/lib/market-types";
-import { isIsoDateTime } from "@/lib/iso-date";
 import { MARKET_ASSET_LIMIT } from "@/lib/market-config";
+import {
+  isMarketsPayload,
+  MARKET_DESKTOP_PAGE_SIZE,
+  MARKET_MOBILE_PAGE_SIZE,
+  MARKET_SEARCH_MAX_LENGTH,
+  type MarketDirectionFilter,
+  type MarketSortDirection,
+  type MarketSortKey,
+} from "@/lib/market-query";
 
-type SortKey = "rank" | "marketCap" | "volume" | "change24h" | "change7d";
-type SortDirection = "asc" | "desc";
-type DirectionFilter = "all" | "gainers" | "decliners";
+type SortKey = MarketSortKey;
+type SortDirection = MarketSortDirection;
+type DirectionFilter = MarketDirectionFilter;
 type ActiveSignal = { id: string; symbol: string; direction: "LONG" | "SHORT" };
 
-const PAGE_SIZE = 25;
 const REFRESH_INTERVAL_MS = 60_000;
+const CLIENT_CACHE_KEY = "rzzlab:markets:pages:v1";
+const CLIENT_CACHE_MAX_AGE_MS = 5 * 60_000;
+const CLIENT_CACHE_MAX_ENTRIES = 8;
+const CLIENT_REQUEST_TIMEOUT_MS = 20_000;
+
+interface CachedMarketPage {
+  savedAt: number;
+  etag: string | null;
+  payload: MarketsPayload;
+}
+
+interface CachedMarketPages {
+  version: 1;
+  entries: Record<string, CachedMarketPage>;
+}
+
+function readCachedMarketPage(queryKey: string): CachedMarketPage | null {
+  try {
+    const raw = window.localStorage.getItem(CLIENT_CACHE_KEY);
+    if (!raw || raw.length > 500_000) return null;
+    const stored = JSON.parse(raw) as Partial<CachedMarketPages>;
+    if (stored.version !== 1 || !stored.entries || typeof stored.entries !== "object") return null;
+    const entry = stored.entries[queryKey] as CachedMarketPage | undefined;
+    if (!entry || !Number.isFinite(entry.savedAt) || Date.now() - entry.savedAt > CLIENT_CACHE_MAX_AGE_MS) return null;
+    if (entry.etag !== null && typeof entry.etag !== "string") return null;
+    if (!isMarketsPayload(entry.payload)) return null;
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedMarketPage(queryKey: string, entry: CachedMarketPage): void {
+  let entries: Record<string, CachedMarketPage> = {};
+  try {
+    const raw = window.localStorage.getItem(CLIENT_CACHE_KEY);
+    if (raw && raw.length <= 500_000) {
+      try {
+        const stored = JSON.parse(raw) as Partial<CachedMarketPages>;
+        if (stored.version === 1 && stored.entries && typeof stored.entries === "object") {
+          entries = stored.entries as Record<string, CachedMarketPage>;
+        }
+      } catch {
+        // Replace corrupted data with a fresh bounded cache entry below.
+      }
+    }
+    entries[queryKey] = entry;
+    const boundedEntries = Object.fromEntries(
+      Object.entries(entries)
+        .filter(([, cached]) => Number.isFinite(cached?.savedAt) && Date.now() - cached.savedAt <= CLIENT_CACHE_MAX_AGE_MS)
+        .sort((left, right) => right[1].savedAt - left[1].savedAt)
+        .slice(0, CLIENT_CACHE_MAX_ENTRIES)
+    );
+    const serialized = JSON.stringify({ version: 1, entries: boundedEntries } satisfies CachedMarketPages);
+    try {
+      window.localStorage.setItem(CLIENT_CACHE_KEY, serialized);
+    } catch {
+      window.localStorage.setItem(CLIENT_CACHE_KEY, JSON.stringify({ version: 1, entries: { [queryKey]: entry } } satisfies CachedMarketPages));
+    }
+  } catch {
+    // Storage may be disabled or full; network and HTTP caches remain the fallback.
+  }
+}
 
 const usdCompact = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -263,7 +333,11 @@ export function MarketDashboard({
   signalFeedAvailable: boolean;
 }) {
   const [payload, setPayload] = useState<MarketsPayload | null>(null);
+  const [metadata, setMetadata] = useState<MarketsPayload | null>(null);
+  const [metadataCollectionKey, setMetadataCollectionKey] = useState<string | null>(null);
+  const [payloadCollectionKey, setPayloadCollectionKey] = useState<string | null>(null);
   const payloadRef = useRef<MarketsPayload | null>(null);
+  const etagRef = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -271,6 +345,7 @@ export function MarketDashboard({
   const cooldownUntilRef = useRef(0);
   const [cooldownUntil, setCooldownUntil] = useState(0);
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [directionFilter, setDirectionFilter] = useState<DirectionFilter>("all");
   const [minimumVolume, setMinimumVolume] = useState(0);
   const [sort, setSort] = useState<{ key: SortKey; direction: SortDirection }>({
@@ -278,24 +353,93 @@ export function MarketDashboard({
     direction: "asc",
   });
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(MARKET_DESKTOP_PAGE_SIZE);
+  const [pageSizeReady, setPageSizeReady] = useState(false);
+
+  const collectionQuery = useMemo(() => new URLSearchParams({
+      q: debouncedQuery.trim().slice(0, MARKET_SEARCH_MAX_LENGTH),
+      direction: directionFilter,
+      minVolume: String(minimumVolume),
+      sort: sort.key,
+      order: sort.direction,
+      pageSize: String(pageSize),
+    }).toString(), [debouncedQuery, directionFilter, minimumVolume, pageSize, sort]);
+  const apiQuery = useMemo(() => {
+    const params = new URLSearchParams(collectionQuery);
+    params.set("page", String(page));
+    return params.toString();
+  }, [collectionQuery, page]);
 
   useEffect(() => {
     if (cooldownUntil <= 0) return;
     const timeout = window.setTimeout(() => {
       cooldownUntilRef.current = 0;
       setCooldownUntil(0);
+      setRefreshKey((value) => value + 1);
     }, Math.max(0, cooldownUntil - Date.now()));
     return () => window.clearTimeout(timeout);
   }, [cooldownUntil]);
 
   useEffect(() => {
+    const media = window.matchMedia("(max-width: 767px)");
+    const updatePageSize = () => {
+      setPageSize(media.matches ? MARKET_MOBILE_PAGE_SIZE : MARKET_DESKTOP_PAGE_SIZE);
+      setPage(1);
+      setPageSizeReady(true);
+    };
+    updatePageSize();
+    media.addEventListener("change", updatePageSize);
+    return () => media.removeEventListener("change", updatePageSize);
+  }, []);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      setDebouncedQuery(query);
+      setPage(1);
+    }, 250);
+    return () => window.clearTimeout(timeout);
+  }, [query]);
+
+  useEffect(() => {
+    if (!pageSizeReady) return;
     let mounted = true;
     let requestInFlight = false;
-    const controller = new AbortController();
+    let activeController: AbortController | null = null;
+    const cached = readCachedMarketPage(apiQuery);
+    if (cached) {
+      payloadRef.current = cached.payload;
+      etagRef.current = cached.etag;
+      setPayload(cached.payload);
+      setPayloadCollectionKey(collectionQuery);
+      setMetadata(cached.payload);
+      setMetadataCollectionKey(collectionQuery);
+      setLoading(false);
+      setError(null);
+      if (cached.payload.staleFallback) {
+        const retrySeconds = cached.payload.retryAfterSeconds ?? 60;
+        const retryAt = cached.savedAt + retrySeconds * 1000;
+        if (retryAt > Date.now()) {
+          cooldownUntilRef.current = retryAt;
+          setCooldownUntil(retryAt);
+        }
+      }
+    } else {
+      payloadRef.current = null;
+      etagRef.current = null;
+      setPayload(null);
+      setPayloadCollectionKey(null);
+      setLoading(true);
+      setError(null);
+    }
 
-    const loadMarkets = async () => {
+    const loadMarkets = async (forceRevalidate = false) => {
       if (requestInFlight || document.visibilityState === "hidden") return;
-      if (cooldownUntilRef.current > Date.now()) return;
+      if (cooldownUntilRef.current > Date.now()) {
+        setLoading(false);
+        setRefreshing(false);
+        if (!payloadRef.current) setError("Sumber data meminta jeda. Cache lokal tersedia selama beberapa menit; percobaan ulang dilakukan setelah jeda.");
+        return;
+      }
       if (cooldownUntilRef.current > 0) {
         cooldownUntilRef.current = 0;
         setCooldownUntil(0);
@@ -303,14 +447,40 @@ export function MarketDashboard({
       requestInFlight = true;
       if (payloadRef.current) setRefreshing(true);
       else setLoading(true);
+      const controller = new AbortController();
+      activeController = controller;
+      let requestTimedOut = false;
+      const timeout = window.setTimeout(() => {
+        requestTimedOut = true;
+        controller.abort();
+      }, CLIENT_REQUEST_TIMEOUT_MS);
 
       try {
-        const response = await fetch("/api/markets", {
-          cache: "no-store",
+        const headers: Record<string, string> = { Accept: "application/json" };
+        if (etagRef.current) headers["If-None-Match"] = etagRef.current;
+        const response = await fetch(`/api/markets?${apiQuery}`, {
+          cache: forceRevalidate ? "no-cache" : "default",
           signal: controller.signal,
-          headers: { Accept: "application/json" },
+          headers,
         });
-        const body = (await response.json()) as unknown;
+        if (response.status === 304) {
+          if (!payloadRef.current) throw new Error("Cache pasar tidak tersedia untuk divalidasi ulang.");
+          const confirmedEtag = response.headers.get("ETag") ?? etagRef.current;
+          etagRef.current = confirmedEtag;
+          writeCachedMarketPage(apiQuery, {
+            savedAt: Date.now(),
+            etag: confirmedEtag,
+            payload: payloadRef.current,
+          });
+          if (mounted) setError(null);
+          return;
+        }
+        let body: unknown;
+        try {
+          body = await response.json();
+        } catch {
+          throw new Error("Respons data pasar tidak dapat dibaca.");
+        }
         if (!response.ok) {
           const apiError = body && typeof body === "object" ? body as MarketsErrorPayload : null;
           if (apiError?.code === "rate_limited") {
@@ -324,30 +494,46 @@ export function MarketDashboard({
           }
           throw new Error(apiError?.message || "Data pasar belum dapat dimuat.");
         }
-        const result = body as MarketsPayload;
-        if (
-          !Array.isArray(result.assets) ||
-          !isIsoDateTime(result.fetchedAt) ||
-          !Number.isInteger(result.requestedCount) ||
-          result.requestedCount < 1 ||
-          !Number.isInteger(result.pagesFetched) ||
-          result.pagesFetched < 1 ||
-          typeof result.complete !== "boolean"
-        ) {
+        if (!isMarketsPayload(body)) {
           throw new Error("Format data pasar tidak sesuai.");
         }
+        const result = body;
+        if (result.pageSize !== pageSize) throw new Error("Ukuran halaman data pasar tidak sesuai.");
+        const etag = response.headers.get("ETag");
         if (mounted) {
           cooldownUntilRef.current = 0;
           setCooldownUntil(0);
           payloadRef.current = result;
+          etagRef.current = etag;
           setPayload(result);
+          setPayloadCollectionKey(collectionQuery);
+          setMetadata(result);
+          setMetadataCollectionKey(collectionQuery);
+          setPage(result.page);
           setError(null);
+          const cacheEntry = { savedAt: Date.now(), etag, payload: result };
+          writeCachedMarketPage(apiQuery, cacheEntry);
+          if (result.page !== page) {
+            const correctedParams = new URLSearchParams(collectionQuery);
+            correctedParams.set("page", String(result.page));
+            writeCachedMarketPage(correctedParams.toString(), cacheEntry);
+          }
+          if (result.staleFallback) {
+            const retrySeconds = result.retryAfterSeconds ?? 60;
+            const until = Date.now() + retrySeconds * 1000;
+            cooldownUntilRef.current = until;
+            setCooldownUntil(until);
+          }
         }
       } catch (caught) {
-        if (mounted && !controller.signal.aborted) {
-          setError(caught instanceof Error ? caught.message : "Koneksi ke data pasar gagal.");
+        if (mounted && (!controller.signal.aborted || requestTimedOut)) {
+          setError(requestTimedOut
+            ? "Permintaan data pasar terlalu lama. Cache terakhir tetap dipertahankan; silakan coba lagi."
+            : caught instanceof Error ? caught.message : "Koneksi ke data pasar gagal.");
         }
       } finally {
+        window.clearTimeout(timeout);
+        if (activeController === controller) activeController = null;
         requestInFlight = false;
         if (mounted) {
           setLoading(false);
@@ -356,7 +542,7 @@ export function MarketDashboard({
       }
     };
 
-    void loadMarkets();
+    void loadMarkets(refreshKey > 0);
     const interval = window.setInterval(() => void loadMarkets(), REFRESH_INTERVAL_MS);
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") void loadMarkets();
@@ -365,20 +551,17 @@ export function MarketDashboard({
 
     return () => {
       mounted = false;
-      controller.abort();
+      activeController?.abort();
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [refreshKey]);
+  }, [apiQuery, collectionQuery, pageSize, pageSizeReady, refreshKey]);
 
-  const assets = useMemo(() => payload?.assets ?? [], [payload]);
+  const activeMetadata = metadataCollectionKey === collectionQuery ? metadata : null;
+  const activePage = payloadCollectionKey === collectionQuery && payload?.page === page ? payload : null;
+  const assets = useMemo(() => activePage?.assets ?? [], [activePage]);
   const { signalBySymbol, ambiguousSignalSymbols } = useMemo(() => {
-    const assetCounts = new Map<string, number>();
     const signalGroups = new Map<string, ActiveSignal[]>();
-    for (const asset of assets) {
-      const symbol = asset.symbol.toUpperCase();
-      assetCounts.set(symbol, (assetCounts.get(symbol) ?? 0) + 1);
-    }
     for (const signal of activeSignals) {
       const symbol = signal.symbol.toUpperCase();
       signalGroups.set(symbol, [...(signalGroups.get(symbol) ?? []), signal]);
@@ -386,58 +569,25 @@ export function MarketDashboard({
     const matches = new Map<string, ActiveSignal>();
     const ambiguous = new Set<string>();
     for (const [symbol, signals] of signalGroups) {
-      if (signals.length !== 1 || assetCounts.get(symbol) !== 1) ambiguous.add(symbol);
+      if (signals.length !== 1 || activeMetadata?.ambiguousSymbols.includes(symbol)) ambiguous.add(symbol);
       else matches.set(symbol, signals[0]);
     }
     return { signalBySymbol: matches, ambiguousSignalSymbols: ambiguous };
-  }, [activeSignals, assets]);
+  }, [activeMetadata, activeSignals]);
 
-  const filteredAssets = useMemo(() => {
-    const normalizedQuery = query.trim().toLowerCase();
-    const filtered = assets.filter((asset) => {
-      if (
-        normalizedQuery &&
-        !asset.name.toLowerCase().includes(normalizedQuery) &&
-        !asset.symbol.toLowerCase().includes(normalizedQuery)
-      ) return false;
-      if (directionFilter === "gainers" && !(asset.priceChange24h !== null && asset.priceChange24h > 0)) return false;
-      if (directionFilter === "decliners" && !(asset.priceChange24h !== null && asset.priceChange24h < 0)) return false;
-      if (minimumVolume > 0 && !(asset.totalVolume !== null && asset.totalVolume >= minimumVolume)) return false;
-      return true;
-    });
-
-    const sortValue = (asset: MarketAsset): number | null => {
-      switch (sort.key) {
-        case "rank": return asset.marketCapRank;
-        case "marketCap": return asset.marketCap;
-        case "volume": return asset.totalVolume;
-        case "change24h": return asset.priceChange24h;
-        case "change7d": return asset.priceChange7d;
-      }
-    };
-
-    filtered.sort((left, right) => {
-      const leftValue = sortValue(left);
-      const rightValue = sortValue(right);
-      if (leftValue === null && rightValue === null) return left.symbol.localeCompare(right.symbol);
-      if (leftValue === null) return 1;
-      if (rightValue === null) return -1;
-      const difference = leftValue - rightValue;
-      return sort.direction === "asc" ? difference : -difference;
-    });
-    return filtered;
-  }, [assets, directionFilter, minimumVolume, query, sort]);
-
-  const pageCount = Math.max(1, Math.ceil(filteredAssets.length / PAGE_SIZE));
-  const currentPage = Math.min(page, pageCount);
-  const startIndex = (currentPage - 1) * PAGE_SIZE;
-  const pageAssets = filteredAssets.slice(startIndex, startIndex + PAGE_SIZE);
-  const advancing = assets.filter((asset) => asset.priceChange24h !== null && asset.priceChange24h > 0).length;
-  const declining = assets.filter((asset) => asset.priceChange24h !== null && asset.priceChange24h < 0).length;
-  const coveredMarketCap = assets.reduce((sum, asset) => sum + (asset.marketCap ?? 0), 0);
-  const freshnessMs = payload ? Math.max(0, Date.now() - new Date(payload.fetchedAt).getTime()) : 0;
-  const isStale = freshnessMs > 180_000;
-  const freshness = payload ? `${ageLabel(payload.fetchedAt)} · ${formatDate(payload.fetchedAt)}` : "Menunggu data";
+  const filteredCount = activeMetadata?.filteredCount ?? 0;
+  const pageCount = activeMetadata?.pageCount ?? 1;
+  const currentPage = page;
+  const startIndex = (currentPage - 1) * (activeMetadata?.pageSize ?? pageSize);
+  const pageAssets = assets;
+  const advancing = activeMetadata?.stats.advancing ?? 0;
+  const declining = activeMetadata?.stats.declining ?? 0;
+  const coveredMarketCap = activeMetadata?.stats.coveredMarketCap ?? 0;
+  const freshnessMs = activeMetadata ? Math.max(0, Date.now() - new Date(activeMetadata.fetchedAt).getTime()) : 0;
+  const isStale = freshnessMs > 180_000 || Boolean(activeMetadata?.staleFallback);
+  const freshness = activeMetadata
+    ? `${ageLabel(activeMetadata.fetchedAt)} · ${formatDate(activeMetadata.fetchedAt)}${activeMetadata.staleFallback ? " · cache cadangan" : ""}`
+    : "Menunggu data";
 
   const changeSort = (key: SortKey) => {
     setPage(1);
@@ -456,7 +606,7 @@ export function MarketDashboard({
   const errorBanner = error && (
     <div role="alert" className="mb-5 flex flex-col gap-2 rounded-lg border border-signal-neutral/35 bg-signal-neutral/5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
       <p className="text-sm leading-5 text-ink-200">
-        {error}{payload ? " Menampilkan data terakhir yang berhasil dimuat." : ""}
+        {error}{activeMetadata ? " Ringkasan tersimpan tetap tersedia." : ""}
         {cooldownUntil > 0 ? " Sumber meminta jeda; percobaan ulang ditahan sementara." : ""}
       </p>
       <button
@@ -490,15 +640,15 @@ export function MarketDashboard({
 
       <div className="mb-4 flex flex-col gap-2 rounded-lg border border-base-700 bg-base-800/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-2.5">
-          <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${error ? "bg-signal-neutral" : payload && !isStale ? "bg-signal-long" : "bg-ink-400"}`} />
+          <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${error ? "bg-signal-neutral" : activeMetadata && !isStale ? "bg-signal-long" : "bg-ink-400"}`} />
           <p role="status" aria-live="polite" className="text-xs text-ink-200">
             {error ? "Data pasar mengalami gangguan" : loading ? "Mengambil data pasar…" : isStale ? "Data pasar mungkin sudah usang" : refreshing ? "Memperbarui data pasar…" : "Data pasar tersedia"}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] uppercase tracking-wider text-ink-300">
-          <span>{payload ? `${payload.source} · USD` : "CoinGecko · USD"}</span>
+          <span>{activeMetadata ? `${activeMetadata.source} · USD` : "CoinGecko · USD"}</span>
           <span className="hidden text-base-600 sm:inline" aria-hidden="true">/</span>
-          <span>{payload ? `Diambil ${freshness}` : freshness}</span>
+          <span>{activeMetadata ? `Diambil ${freshness}` : freshness}</span>
           <button
             type="button"
             onClick={() => setRefreshKey((value) => value + 1)}
@@ -517,18 +667,18 @@ export function MarketDashboard({
       <div className="mb-8 grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatCard
           label="Universe"
-          value={payload ? assets.length.toLocaleString("id-ID") : "—"}
+          value={activeMetadata ? activeMetadata.totalAssets.toLocaleString("id-ID") : "—"}
           detail={
-            payload
-              ? payload.complete
-                ? `Target ${payload.requestedCount.toLocaleString("id-ID")} aset termuat`
-                : `${assets.length.toLocaleString("id-ID")} data valid; target ${payload.requestedCount.toLocaleString("id-ID")}`
+            activeMetadata
+              ? activeMetadata.complete
+                ? `Target ${activeMetadata.requestedCount.toLocaleString("id-ID")} aset termuat`
+                : `${activeMetadata.totalAssets.toLocaleString("id-ID")} data valid; target ${activeMetadata.requestedCount.toLocaleString("id-ID")}`
               : `Top ${MARKET_ASSET_LIMIT.toLocaleString("id-ID")} menurut market cap`
           }
           accent
         />
-        <StatCard label="Coverage cap" value={payload ? formatUsd(coveredMarketCap, true) : "—"} detail="Akumulasi market cap aset yang tercakup" />
-        <StatCard label="Breadth 24 jam" value={payload ? `${advancing} / ${declining}` : "—"} detail="Aset naik / turun; data tanpa perubahan dikecualikan" />
+        <StatCard label="Coverage cap" value={activeMetadata ? formatUsd(coveredMarketCap, true) : "—"} detail="Akumulasi market cap aset yang tercakup" />
+        <StatCard label="Breadth 24 jam" value={activeMetadata ? `${advancing} / ${declining}` : "—"} detail="Aset naik / turun; data tanpa perubahan dikecualikan" />
         <StatCard label="Sinyal aktif" value={signalFeedAvailable ? String(activeSignals.length) : "—"} detail={signalFeedAvailable ? "Setup aktif yang dipublikasikan terpisah" : "Feed sinyal sedang tidak tersedia"} />
       </div>
 
@@ -546,14 +696,15 @@ export function MarketDashboard({
                 id="market-search"
                 type="search"
                 value={query}
-                onChange={(event) => { setQuery(event.target.value); setPage(1); }}
+                onChange={(event) => setQuery(event.target.value)}
+                maxLength={MARKET_SEARCH_MAX_LENGTH}
                 placeholder="Cari aset atau ticker…"
                 className="h-11 w-full rounded-md border border-base-700 bg-base-900 pl-9 pr-9 text-sm text-ink-100 placeholder:text-ink-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-signal-long"
               />
               {query && (
                 <button
                   type="button"
-                  onClick={() => { setQuery(""); setPage(1); }}
+                  onClick={() => setQuery("")}
                   aria-label="Hapus pencarian"
                   className="absolute right-1 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded text-ink-300 hover:text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-signal-long"
                 >
@@ -618,13 +769,13 @@ export function MarketDashboard({
             })}
           </div>
           <p className="font-mono text-xs tabular-nums text-ink-300" aria-live="polite">
-            {payload ? `${filteredAssets.length.toLocaleString("id-ID")} aset cocok` : "Menunggu data aset"}
+            {activeMetadata ? `${filteredCount.toLocaleString("id-ID")} aset cocok · ${pageSize} per halaman` : "Menunggu data aset"}
           </p>
         </div>
 
-        {loading && !payload ? (
+        {!activeMetadata && loading ? (
           <SkeletonRows />
-        ) : !payload ? (
+        ) : !activeMetadata ? (
           <div className="px-5 py-16 text-center">
             <p className="text-sm font-medium text-ink-100">Data pasar belum dapat dimuat</p>
             <p className="mt-2 text-sm text-ink-300">Sumber CoinGecko mungkin membatasi permintaan atau sedang tidak tersedia.</p>
@@ -637,16 +788,23 @@ export function MarketDashboard({
               Coba muat lagi
             </button>
           </div>
-        ) : filteredAssets.length === 0 ? (
+        ) : filteredCount === 0 ? (
           <div className="px-5 py-16 text-center">
             <p className="text-sm font-medium text-ink-100">Tidak ada aset yang cocok</p>
             <p className="mt-2 text-sm text-ink-300">Ubah pencarian atau longgarkan filter yang dipilih.</p>
           </div>
+        ) : !activePage ? (
+          loading || refreshing ? <SkeletonRows /> : (
+            <div role="status" className="px-5 py-16 text-center">
+              <p className="text-sm font-medium text-ink-100">Halaman ini belum tersedia dari cache</p>
+              <p className="mt-2 text-sm text-ink-300">Coba muat ulang. Ringkasan filter tetap berdasarkan data terakhir yang valid.</p>
+            </div>
+          )
         ) : (
           <>
             <div className="hidden overflow-x-auto md:block">
               <table className="w-full min-w-[1120px] border-collapse text-left text-xs">
-                <caption className="sr-only">Aset crypto dari CoinGecko, diurutkan dan difilter pada browser.</caption>
+                <caption className="sr-only">Aset crypto dari CoinGecko, diurutkan dan difilter di server; satu halaman ditampilkan setiap kali.</caption>
                 <thead className="bg-base-900/70 font-mono text-[10px] uppercase tracking-wider text-ink-300">
                   <tr>
                     <SortHeader label="#" sortKey="rank" currentSort={sort} onSort={changeSort} />
@@ -698,10 +856,10 @@ export function MarketDashboard({
           </>
         )}
 
-        {payload && filteredAssets.length > 0 && (
+        {activeMetadata && filteredCount > 0 && (
           <div className="flex flex-col gap-3 border-t border-base-700 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
             <p className="text-xs text-ink-300">
-              Menampilkan <span className="font-mono tabular-nums text-ink-100">{startIndex + 1}–{Math.min(startIndex + PAGE_SIZE, filteredAssets.length)}</span> dari <span className="font-mono tabular-nums text-ink-100">{filteredAssets.length}</span> aset
+              Menampilkan <span className="font-mono tabular-nums text-ink-100">{startIndex + 1}–{Math.min(startIndex + pageSize, filteredCount)}</span> dari <span className="font-mono tabular-nums text-ink-100">{filteredCount}</span> aset
             </p>
             <nav aria-label="Pagination aset" className="flex items-center gap-2">
               <button

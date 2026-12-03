@@ -21,7 +21,22 @@ export interface MarketsPayload {
   requestedCount: number;
   pagesFetched: number;
   complete: boolean;
+  totalAssets: number;
+  filteredCount: number;
+  page: number;
+  pageSize: number;
+  pageCount: number;
+  staleFallback: boolean;
+  retryAfterSeconds?: number;
+  ambiguousSymbols: string[];
+  stats: MarketsStats;
   assets: MarketAsset[];
+}
+
+export interface MarketsStats {
+  advancing: number;
+  declining: number;
+  coveredMarketCap: number;
 }
 
 export interface MarketsErrorPayload {
