@@ -3,6 +3,7 @@ import Link from "next/link";
 import { DataStatusBanner } from "@/components/DataStatusBanner";
 import { Header } from "@/components/Header";
 import { getSignalsSnapshot } from "@/lib/signals";
+import { MARKET_ASSET_LIMIT } from "@/lib/market-config";
 
 export const dynamic = "force-dynamic";
 
@@ -34,7 +35,7 @@ export default async function HomePage() {
             Pantau pasar dan sinyal dalam satu tempat.
           </h1>
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-300 sm:text-base">
-            Markets memantau hingga 250 aset. Feed sinyal aktif terpisah dan
+            Markets memantau hingga {MARKET_ASSET_LIMIT.toLocaleString("id-ID")} aset teratas. Feed sinyal aktif terpisah dan
             dibuat dari watchlist 18 aset; keberadaan aset di Markets bukan
             rekomendasi entry.
           </p>
@@ -89,7 +90,7 @@ export default async function HomePage() {
               02 / Universe pasar
             </p>
             <p className="mt-3 font-mono text-3xl font-semibold text-ink-100">
-              250 <span className="text-base font-normal text-ink-400">aset</span>
+              {MARKET_ASSET_LIMIT.toLocaleString("id-ID")} <span className="text-base font-normal text-ink-400">aset</span>
             </p>
             <p className="mt-2 text-sm text-ink-300">
               Harga, perubahan, kapitalisasi, volume, dan suplai dari snapshot provider.
@@ -120,7 +121,7 @@ export default async function HomePage() {
 
         <section className="mt-8 flex flex-col gap-3 border-t border-base-700 pt-5 text-sm text-ink-400 sm:flex-row sm:items-center sm:justify-between">
           <p>
-            Markets mencakup 250 aset; generator sinyal memantau watchlist 18 aset.
+            Markets mencakup hingga {MARKET_ASSET_LIMIT.toLocaleString("id-ID")} aset teratas; generator sinyal memantau watchlist 18 aset.
             Keduanya memiliki tujuan berbeda.
           </p>
           <Link

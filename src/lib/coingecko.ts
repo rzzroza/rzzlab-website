@@ -2,9 +2,9 @@
  * CoinGecko free API — fallback when Binance is unavailable.
  * Optional: COINGECKO_API_KEY for higher limits.
  *
- * Uses a hardcoded ~250 top-crypto symbol-to-ID map with sequential chunked
- * fetching (100 IDs/request, 500ms pacing, exponential 429 retry backoff) to
- * stay safely within free-tier rate limits.
+ * Uses a symbol-to-ID map for signal price lookups, separate from the Markets
+ * universe. Requests are chunked (100 IDs/request, 500ms pacing, exponential
+ * 429 retry backoff) to stay safely within free-tier rate limits.
  */
 
 import type { LivePrice } from "./types";

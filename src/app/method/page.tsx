@@ -1,5 +1,6 @@
 import { Header } from "@/components/Header";
 import { FACTOR_CATEGORIES, MANDATORY_FACTORS } from "@/lib/types";
+import { MARKET_ASSET_LIMIT } from "@/lib/market-config";
 
 export default function MethodPage() {
   return (
@@ -166,7 +167,7 @@ export default function MethodPage() {
         {/* Target & Disclaimer */}
         <div className="mt-10 rounded-lg border border-base-700/70 bg-base-900/60 p-4 font-mono text-xs text-ink-400">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-800 pb-3 text-ink-300">
-            <span>Markets: hingga 250 aset</span>
+            <span>Markets: hingga {MARKET_ASSET_LIMIT.toLocaleString("id-ID")} aset teratas</span>
             <span>Generator sinyal: watchlist 18 aset</span>
             <span>Akses: 100% Publik (Tanpa Login)</span>
             <span>Budget: Rp 0 (Free-tier stack)</span>

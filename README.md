@@ -1,6 +1,6 @@
 # rzzLAB
 
-Public crypto trading signals — Bitcoin & top ~250 crypto.
+Public crypto market monitor and trading signals — Markets covers the top 1,000 by market cap; the signal watchlist remains separate at 18 assets.
 
 **Entry · SL · TP** berdasarkan analisis multi-faktor wajib + harga live.
 
@@ -14,7 +14,7 @@ Dikunci dari konfirmasi pemilik: **1B · 2A · 3B · 4A · 5A** + **anti-ai-webs
 
 | # | Topik | Keputusan |
 |---|--------|-----------|
-| **1B** | **Cakupan aset** | Target feed **top ~250 crypto** (bukan majors-only). Struktur data, mapping symbol, dan UI disiapkan untuk skala itu dari awal. Konten sinyal bisa terisi bertahap, tapi arsitektur **bukan** “hanya 4 koin”. |
+| **1B** | **Cakupan aset** | Markets memantau hingga **1.000 aset teratas berdasarkan market cap**. Generator sinyal tetap memakai watchlist terpisah 18 aset; katalog Markets tidak membuat kandidat maupun memublikasikan sinyal. |
 | **2A** | **Akses / login** | **MVP 100% publik.** Siapa saja lihat tanpa akun. Tidak ada area member di scope ini. |
 | **3B** | **Input sinyal** | **Semi-otomatis dari data** (free-tier aware): pipeline/data membantu menyusun kandidat + faktor; tetap dalam batas API gratis. Bukan pure manual-only, bukan black-box bot tanpa kerangka 20 faktor. |
 | **4A** | **Halaman `/method`** | **Mirror penuh 20 faktor** seperti di README (bukan versi dipotong). Sumber kebenaran sama antara docs dan UI. |
@@ -70,7 +70,7 @@ Kalau suatu fitur bertentangan dengan tabel di atas, **tabel ini yang menang** s
 | Target | Keterangan |
 |--------|------------|
 | Publik | 100% tanpa login (2A) |
-| Fokus aset | **Top ~250 crypto** di arsitektur feed (1B) |
+| Fokus aset | **Markets: top 1.000** berdasarkan market cap; **Signals: watchlist 18 aset** |
 | Output sinyal | **Entry · Stop Loss · Take Profit** (bisa multi-TP) |
 | Metodologi | Wajib 20 faktor + teknikal / orderflow sebagai konfirmasi |
 | Input | Semi-otomatis dari data, free-tier (3B) |
@@ -101,7 +101,7 @@ Kalau suatu fitur bertentangan dengan tabel di atas, **tabel ini yang menang** s
 
 ### Roadmap arah
 1. **MVP** — feed + detail + live price + GitHub data repo, UI anti-AI  
-2. **Data** — schema 20 faktor, seed, mapping symbol menuju top 250  
+2. **Data** — schema 20 faktor dan watchlist 18 aset untuk sinyal; Markets mengambil top 1.000 CoinGecko lewat empat halaman @ 250 aset
 3. **Pipeline semi-otomatis** — kandidat sinyal dari data publik (rate-limit safe)  
 4. **`/method`** — mirror penuh 20 faktor (4A)  
 5. **Opsional** — filter pair, riwayat closed (tetap publik, tanpa paywall)
@@ -112,8 +112,11 @@ Kalau suatu fitur bertentangan dengan tabel di atas, **tabel ini yang menang** s
 
 ### Peta halaman (URL)
 ```
-/                     → Feed sinyal aktif (siap skala banyak symbol)
+/                     → Ringkasan pasar dan sinyal
+/signals              → Feed sinyal aktif + filter
 /signals/[id]         → Detail sinyal + full factor breakdown
+/markets              → Universe Markets hingga 1.000 aset
+/history              → Riwayat sinyal
 /method               → Mirror penuh 20 faktor (sama dengan README)
 ```
 
@@ -152,9 +155,13 @@ rzzlab/
 src/app/
 ├── layout.tsx
 ├── globals.css
-├── page.tsx                 → /
-├── method/page.tsx          → /method  (4A: full 20 faktor)
-└── signals/[id]/page.tsx   → /signals/:id
+├── page.tsx                 → / (ringkasan)
+├── signals/page.tsx         → /signals (feed sinyal aktif)
+├── signals/[id]/page.tsx    → /signals/:id
+├── markets/page.tsx         → /markets (hingga 1.000 aset)
+├── history/page.tsx         → /history
+├── method/page.tsx          → /method (4A: full 20 faktor)
+└── api/markets/route.ts     → /api/markets
 ```
 
 ### `src/components/`

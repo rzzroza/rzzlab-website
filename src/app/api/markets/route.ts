@@ -1,5 +1,10 @@
 import { unstable_cache } from "next/cache";
 import type { MarketAsset, MarketsPayload } from "@/lib/market-types";
+import {
+  buildCoinGeckoMarketsUrl,
+  MARKET_ASSET_LIMIT,
+  MARKET_PAGE_NUMBERS,
+} from "@/lib/market-config";
 import { parseRetryAfterSeconds } from "@/lib/retry-after";
 import { isIsoDateTime } from "@/lib/iso-date";
 
@@ -18,21 +23,6 @@ class MarketSourceError extends Error {
     super(message);
     this.name = "MarketSourceError";
   }
-}
-
-function coinGeckoUrl(): string {
-  const url = new URL(
-    process.env.COINGECKO_API_KEY
-      ? "https://pro-api.coingecko.com/api/v3/coins/markets"
-      : "https://api.coingecko.com/api/v3/coins/markets"
-  );
-  url.searchParams.set("vs_currency", "usd");
-  url.searchParams.set("order", "market_cap_desc");
-  url.searchParams.set("per_page", "250");
-  url.searchParams.set("page", "1");
-  url.searchParams.set("sparkline", "false");
-  url.searchParams.set("price_change_percentage", "24h,7d");
-  return url.toString();
 }
 
 function coinGeckoHeaders(): HeadersInit {
@@ -92,65 +82,88 @@ function toMarketAsset(value: unknown): MarketAsset | null {
   };
 }
 
-const getCachedMarkets = unstable_cache(
-  async (): Promise<MarketsPayload> => {
-    let response: Response;
-    try {
-      response = await fetch(coinGeckoUrl(), {
+async function fetchCoinGeckoPage(page: number): Promise<unknown[]> {
+  let response: Response;
+  try {
+    response = await fetch(
+      buildCoinGeckoMarketsUrl(page, Boolean(process.env.COINGECKO_API_KEY?.trim())),
+      {
         headers: coinGeckoHeaders(),
         cache: "no-store",
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-      });
-    } catch (error) {
-      console.error(
-        "[markets] CoinGecko request failed:",
-        error instanceof Error ? error.name : "unknown error"
-      );
-      throw new MarketSourceError(
-        "Sumber data pasar sementara tidak merespons. Coba lagi beberapa saat.",
-        "upstream_unavailable"
-      );
+      }
+    );
+  } catch (error) {
+    console.error(
+      `[markets] CoinGecko page ${page} request failed:`,
+      error instanceof Error ? error.name : "unknown error"
+    );
+    throw new MarketSourceError(
+      "Sumber data pasar sementara tidak merespons. Coba lagi beberapa saat.",
+      "upstream_unavailable"
+    );
+  }
+
+  if (response.status === 429) {
+    const retryAfterSeconds = parseRetryAfterSeconds(
+      response.headers.get("retry-after"),
+      { fallbackSeconds: 60, minSeconds: 30, maxSeconds: 900 }
+    );
+    console.warn(`[markets] CoinGecko rate limit reached on page ${page}`);
+    throw new MarketSourceError(
+      "Batas permintaan sumber data pasar sedang tercapai. Data terakhir tetap dapat digunakan.",
+      "rate_limited",
+      retryAfterSeconds
+    );
+  }
+
+  if (!response.ok) {
+    console.warn(`[markets] CoinGecko page ${page} returned HTTP ${response.status}`);
+    throw new MarketSourceError(
+      "Sumber data pasar sedang bermasalah. Coba lagi beberapa saat.",
+      "upstream_unavailable"
+    );
+  }
+
+  let raw: unknown;
+  try {
+    raw = await response.json();
+  } catch {
+    throw new MarketSourceError(
+      "Respons sumber data pasar tidak dapat dibaca.",
+      "invalid_response"
+    );
+  }
+
+  if (!Array.isArray(raw)) {
+    throw new MarketSourceError(
+      "Format respons sumber data pasar tidak sesuai.",
+      "invalid_response"
+    );
+  }
+
+  return raw;
+}
+
+const getCachedMarkets = unstable_cache(
+  async (): Promise<MarketsPayload> => {
+    // CoinGecko caps this endpoint at 250 assets per page; fetch the four pages
+    // together so a cold cache fill stays within the existing request timeout.
+    const pages = await Promise.all(
+      MARKET_PAGE_NUMBERS.map((page) => fetchCoinGeckoPage(page))
+    );
+    const assets: MarketAsset[] = [];
+    const seenIds = new Set<string>();
+
+    for (const page of pages) {
+      for (const row of page) {
+        const asset = toMarketAsset(row);
+        if (!asset || seenIds.has(asset.id)) continue;
+        seenIds.add(asset.id);
+        assets.push(asset);
+      }
     }
 
-    if (response.status === 429) {
-      const retryAfterSeconds = parseRetryAfterSeconds(
-        response.headers.get("retry-after"),
-        { fallbackSeconds: 60, minSeconds: 30, maxSeconds: 900 }
-      );
-      console.warn("[markets] CoinGecko rate limit reached");
-      throw new MarketSourceError(
-        "Batas permintaan sumber data pasar sedang tercapai. Data terakhir tetap dapat digunakan.",
-        "rate_limited",
-        retryAfterSeconds
-      );
-    }
-
-    if (!response.ok) {
-      console.warn(`[markets] CoinGecko returned HTTP ${response.status}`);
-      throw new MarketSourceError(
-        "Sumber data pasar sedang bermasalah. Coba lagi beberapa saat.",
-        "upstream_unavailable"
-      );
-    }
-
-    let raw: unknown;
-    try {
-      raw = await response.json();
-    } catch {
-      throw new MarketSourceError(
-        "Respons sumber data pasar tidak dapat dibaca.",
-        "invalid_response"
-      );
-    }
-
-    if (!Array.isArray(raw)) {
-      throw new MarketSourceError(
-        "Format respons sumber data pasar tidak sesuai.",
-        "invalid_response"
-      );
-    }
-
-    const assets = raw.map(toMarketAsset).filter((asset): asset is MarketAsset => asset !== null);
     if (assets.length === 0) {
       throw new MarketSourceError(
         "Belum ada data aset pasar yang valid dari sumber.",
@@ -162,10 +175,13 @@ const getCachedMarkets = unstable_cache(
       source: "CoinGecko",
       currency: "USD",
       fetchedAt: new Date().toISOString(),
+      requestedCount: MARKET_ASSET_LIMIT,
+      pagesFetched: pages.length,
+      complete: assets.length >= MARKET_ASSET_LIMIT,
       assets,
     };
   },
-  ["coingecko-markets-top-250-v1"],
+  ["coingecko-markets-top-1000-v1"],
   { revalidate: CACHE_SECONDS, tags: ["coingecko-markets"] }
 );
 

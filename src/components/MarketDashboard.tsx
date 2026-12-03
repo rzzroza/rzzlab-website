@@ -25,6 +25,7 @@ import type {
   MarketsPayload,
 } from "@/lib/market-types";
 import { isIsoDateTime } from "@/lib/iso-date";
+import { MARKET_ASSET_LIMIT } from "@/lib/market-config";
 
 type SortKey = "rank" | "marketCap" | "volume" | "change24h" | "change7d";
 type SortDirection = "asc" | "desc";
@@ -326,7 +327,12 @@ export function MarketDashboard({
         const result = body as MarketsPayload;
         if (
           !Array.isArray(result.assets) ||
-          !isIsoDateTime(result.fetchedAt)
+          !isIsoDateTime(result.fetchedAt) ||
+          !Number.isInteger(result.requestedCount) ||
+          result.requestedCount < 1 ||
+          !Number.isInteger(result.pagesFetched) ||
+          result.pagesFetched < 1 ||
+          typeof result.complete !== "boolean"
         ) {
           throw new Error("Format data pasar tidak sesuai.");
         }
@@ -471,7 +477,7 @@ export function MarketDashboard({
           <p className="font-mono text-xs uppercase tracking-[0.2em] text-signal-long">Market universe / 01</p>
           <h1 className="page-title mt-3">Markets, in focus.</h1>
           <p className="mt-3 max-w-2xl text-sm leading-6 text-ink-300 sm:text-base">
-            Pantau hingga 250 aset berdasarkan peringkat kapitalisasi pasar. Pemantauan pasar terpisah dari setup trading aktif; bukan rekomendasi entry.
+            Pantau hingga {MARKET_ASSET_LIMIT.toLocaleString("id-ID")} aset teratas berdasarkan kapitalisasi pasar. Katalog pasar terpisah dari setup trading aktif; bukan rekomendasi entry.
           </p>
         </div>
         <Link
@@ -509,7 +515,18 @@ export function MarketDashboard({
       {errorBanner}
 
       <div className="mb-8 grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <StatCard label="Universe" value={payload ? String(assets.length) : "—"} detail="Aset dari halaman market cap teratas" accent />
+        <StatCard
+          label="Universe"
+          value={payload ? assets.length.toLocaleString("id-ID") : "—"}
+          detail={
+            payload
+              ? payload.complete
+                ? `Target ${payload.requestedCount.toLocaleString("id-ID")} aset termuat`
+                : `${assets.length.toLocaleString("id-ID")} data valid; target ${payload.requestedCount.toLocaleString("id-ID")}`
+              : `Top ${MARKET_ASSET_LIMIT.toLocaleString("id-ID")} menurut market cap`
+          }
+          accent
+        />
         <StatCard label="Coverage cap" value={payload ? formatUsd(coveredMarketCap, true) : "—"} detail="Akumulasi market cap aset yang tercakup" />
         <StatCard label="Breadth 24 jam" value={payload ? `${advancing} / ${declining}` : "—"} detail="Aset naik / turun; data tanpa perubahan dikecualikan" />
         <StatCard label="Sinyal aktif" value={signalFeedAvailable ? String(activeSignals.length) : "—"} detail={signalFeedAvailable ? "Setup aktif yang dipublikasikan terpisah" : "Feed sinyal sedang tidak tersedia"} />

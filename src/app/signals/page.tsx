@@ -6,6 +6,7 @@ import { SignalCard } from "@/components/SignalCard";
 import { getLiveFearAndGreed } from "@/lib/evaluator";
 import { getLivePrices } from "@/lib/prices";
 import { getSignalsSnapshot } from "@/lib/signals";
+import { MARKET_ASSET_LIMIT } from "@/lib/market-config";
 import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +14,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Signals | rzzLAB",
   description:
-    "Feed setup aktif rzzLAB dari watchlist 18 aset, terpisah dari pemantauan Markets 250 aset.",
+    `Feed setup aktif rzzLAB dari watchlist 18 aset, terpisah dari pemantauan Markets hingga ${MARKET_ASSET_LIMIT.toLocaleString("id-ID")} aset teratas.`,
 };
 
 export default async function SignalsPage({
@@ -65,7 +66,7 @@ export default async function SignalsPage({
           <h1 className="page-title mt-3">Active signals</h1>
           <p className="mt-2 text-ink-300">
             Sinyal untuk watchlist 18 aset berdasarkan kerangka 20 faktor.
-            Markets terpisah memantau hingga 250 aset dan tidak membuat setup entry.
+            Markets terpisah memantau hingga {MARKET_ASSET_LIMIT.toLocaleString("id-ID")} aset teratas dan tidak membuat setup entry.
           </p>
           <p className="mt-1 text-sm text-ink-400">
             Bukan saran keuangan. Selalu kelola risiko sendiri.

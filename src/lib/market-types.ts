@@ -18,6 +18,9 @@ export interface MarketsPayload {
   source: "CoinGecko";
   currency: "USD";
   fetchedAt: string;
+  requestedCount: number;
+  pagesFetched: number;
+  complete: boolean;
   assets: MarketAsset[];
 }
 
