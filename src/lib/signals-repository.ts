@@ -28,6 +28,7 @@ const DEFAULT_REPO = "rzzroza/rzzlab-data";
 const DEFAULT_BRANCH = "main";
 const DEFAULT_PATH = "data/signals.json";
 const REVALIDATE_SECONDS = 30;
+const REPOSITORY_TIMEOUT_MS = 10_000;
 
 export function signalsRepositoryConfig() {
   const repo = (process.env.SIGNALS_DATA_REPO || DEFAULT_REPO).trim();
@@ -78,6 +79,7 @@ export function createRawSignalsRepository(rawUrl: string): SignalsRepository {
     const response = await fetch(rawUrl, {
       headers: { Accept: "application/json" },
       next: { revalidate: REVALIDATE_SECONDS, tags: ["signals-data"] },
+      signal: AbortSignal.timeout(REPOSITORY_TIMEOUT_MS),
     });
     if (!response.ok) {
       throw new Error(`GitHub data fetch failed (${response.status})`);
@@ -131,13 +133,16 @@ export function createGitHubSignalsRepository(options: {
     .map(encodeURIComponent)
     .join("/")}?ref=${encodeURIComponent(branch)}`;
 
-  const readWithSha = async (): Promise<{
+  const readWithSha = async (fresh = false): Promise<{
     file: SignalsFile;
     sha?: string;
   }> => {
     const response = await fetch(endpoint, {
       headers: githubHeaders(token),
-      next: { revalidate: REVALIDATE_SECONDS, tags: ["signals-data"] },
+      signal: AbortSignal.timeout(REPOSITORY_TIMEOUT_MS),
+      ...(fresh
+        ? { cache: "no-store" as const }
+        : { next: { revalidate: REVALIDATE_SECONDS, tags: ["signals-data"] } }),
     });
     if (response.status === 404) {
       return {
@@ -165,7 +170,8 @@ export function createGitHubSignalsRepository(options: {
     ) {
       const maxAttempts = 3;
       for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-        const { file: current, sha } = await readWithSha();
+        // Read the current SHA without Next's data cache before compare-and-swap writes.
+        const { file: current, sha } = await readWithSha(true);
         const { next, result } = await mutator(current);
         if (sameFile(current, next)) return result;
 
@@ -186,6 +192,7 @@ export function createGitHubSignalsRepository(options: {
               branch,
               ...(sha ? { sha } : {}),
             }),
+            signal: AbortSignal.timeout(REPOSITORY_TIMEOUT_MS),
           }
         );
 

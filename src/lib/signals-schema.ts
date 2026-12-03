@@ -1,4 +1,5 @@
 import type { Factor, Signal } from "./types";
+import { isIsoDateTime } from "./iso-date";
 
 export const SIGNALS_FILE_VERSION = 1;
 
@@ -91,9 +92,29 @@ function parseSignal(value: unknown, path: string): Signal {
     fail(`${path}.takeProfit`, "active signals need at least one take-profit level");
   }
 
+  const entry = finiteNumber(value.entry, `${path}.entry`, Number.MIN_VALUE);
+  const stopLoss = finiteNumber(value.stopLoss, `${path}.stopLoss`, Number.MIN_VALUE);
+  if (direction === "LONG") {
+    if (stopLoss >= entry) fail(`${path}.stopLoss`, "LONG stop loss must be below entry");
+    if (takeProfit.some((level) => level <= entry)) {
+      fail(`${path}.takeProfit`, "LONG take-profit levels must be above entry");
+    }
+    if (takeProfit.some((level, index) => index > 0 && level <= takeProfit[index - 1])) {
+      fail(`${path}.takeProfit`, "LONG take-profit levels must increase");
+    }
+  } else {
+    if (stopLoss <= entry) fail(`${path}.stopLoss`, "SHORT stop loss must be above entry");
+    if (takeProfit.some((level) => level >= entry)) {
+      fail(`${path}.takeProfit`, "SHORT take-profit levels must be below entry");
+    }
+    if (takeProfit.some((level, index) => index > 0 && level >= takeProfit[index - 1])) {
+      fail(`${path}.takeProfit`, "SHORT take-profit levels must decrease");
+    }
+  }
+
   const createdAt = requiredString(value.createdAt, `${path}.createdAt`);
-  if (Number.isNaN(Date.parse(createdAt))) {
-    fail(`${path}.createdAt`, "must be an ISO date");
+  if (!isIsoDateTime(createdAt)) {
+    fail(`${path}.createdAt`, "must be a valid ISO 8601 date-time with timezone");
   }
 
   const factorsRaw = value.factors;
@@ -101,27 +122,33 @@ function parseSignal(value: unknown, path: string): Signal {
   const factors = factorsRaw.map((factor, index) =>
     parseFactor(factor, `${path}.factors[${index}]`)
   );
+  const factorKeys = new Set<string>();
+  for (const factor of factors) {
+    if (factorKeys.has(factor.key)) fail(`${path}.factors`, `duplicate factor key ${factor.key}`);
+    factorKeys.add(factor.key);
+  }
 
   const updatedAt =
     value.updatedAt === undefined || value.updatedAt === null
       ? undefined
       : requiredString(value.updatedAt, `${path}.updatedAt`);
-  if (updatedAt && Number.isNaN(Date.parse(updatedAt))) {
-    fail(`${path}.updatedAt`, "must be an ISO date");
+  if (updatedAt && !isIsoDateTime(updatedAt)) {
+    fail(`${path}.updatedAt`, "must be a valid ISO 8601 date-time with timezone");
   }
+
+  const confidence = finiteNumber(value.confidence, `${path}.confidence`, 0);
+  if (confidence > 100) fail(`${path}.confidence`, "must be <= 100");
 
   return {
     id,
     symbol,
     name: requiredString(value.name, `${path}.name`),
     direction,
-    entry: finiteNumber(value.entry, `${path}.entry`, Number.MIN_VALUE),
-    stopLoss: finiteNumber(value.stopLoss, `${path}.stopLoss`, Number.MIN_VALUE),
+    entry,
+    stopLoss,
     takeProfit,
     riskReward: finiteNumber(value.riskReward, `${path}.riskReward`, Number.MIN_VALUE),
-    confidence: Math.round(
-      finiteNumber(value.confidence, `${path}.confidence`, 0)
-    ),
+    confidence: Math.round(confidence),
     winRate: optionalNumber(value.winRate, `${path}.winRate`, 0, 100),
     timeframe: requiredString(value.timeframe, `${path}.timeframe`),
     status,
@@ -134,6 +161,13 @@ function parseSignal(value: unknown, path: string): Signal {
 
 export function parseSignalsFile(value: unknown): SignalsFile {
   if (!isRecord(value)) fail("$", "root must be an object");
+  if (value.version !== SIGNALS_FILE_VERSION) {
+    fail("$.version", `unsupported version ${String(value.version)}`);
+  }
+  const updatedAt = requiredString(value.updatedAt, "$.updatedAt");
+  if (!isIsoDateTime(updatedAt)) {
+    fail("$.updatedAt", "must be a valid ISO 8601 date-time with timezone");
+  }
   if (!Array.isArray(value.signals)) fail("$.signals", "must be an array");
 
   const signals = value.signals.map((signal, index) =>
@@ -146,16 +180,7 @@ export function parseSignalsFile(value: unknown): SignalsFile {
     ids.add(signal.id);
   }
 
-  const version =
-    typeof value.version === "number" && Number.isInteger(value.version)
-      ? value.version
-      : SIGNALS_FILE_VERSION;
-  const updatedAt =
-    typeof value.updatedAt === "string" && !Number.isNaN(Date.parse(value.updatedAt))
-      ? value.updatedAt
-      : new Date(0).toISOString();
-
-  return { version, updatedAt, signals };
+  return { version: SIGNALS_FILE_VERSION, updatedAt, signals };
 }
 
 export function serializeSignalsFile(

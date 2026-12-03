@@ -32,6 +32,16 @@ export function formatTimeAgo(iso: string): string {
   return `${Math.floor(hours / 24)}d ago`;
 }
 
+export function displaySignalSummary(summary: string): string {
+  const cleaned = summary
+    .replace(/(?:,\s*)?WR\s+est\.?\s*\d+(?:\.\d+)?\s*%/gi, "")
+    .replace(/\s+([,.;])/g, "$1")
+    .replace(/\s{2,}/g, " ")
+    .replace(/^[,.;]\s*/, "")
+    .trim();
+  return cleaned || "Ringkasan analisis belum tersedia.";
+}
+
 /**
  * Split an array into fixed-size chunks.
  */

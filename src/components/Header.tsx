@@ -40,13 +40,10 @@ export function Header() {
           <Link href="/method" aria-current={pathname?.startsWith("/method") ? "page" : undefined} className={linkClass("/method")}>
             Method
           </Link>
-          <div className="flex items-center gap-2">
-            <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping motion-reduce:animate-none rounded-full bg-signal-long opacity-60" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-signal-long" />
-            </span>
+          <div className="flex items-center gap-2" title="Situs publik; harga menggunakan snapshot provider">
+            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-ink-400" />
             <span className="hidden font-mono text-xs text-ink-300 sm:inline">
-              LIVE
+              PUBLIC
             </span>
           </div>
         </nav>

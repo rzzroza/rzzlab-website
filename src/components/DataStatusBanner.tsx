@@ -1,7 +1,23 @@
 import type { SignalSource } from "@/lib/signals";
 
-export function DataStatusBanner({ source }: { source: SignalSource }) {
+const SIGNAL_STALE_AFTER_MS = 30 * 60 * 1000;
+
+export function DataStatusBanner({
+  source,
+  updatedAt,
+}: {
+  source: SignalSource;
+  updatedAt?: string;
+}) {
   if (source === "github-raw" || source === "github-api" || source === "file") {
+    const timestamp = updatedAt ? Date.parse(updatedAt) : Number.NaN;
+    if (!Number.isFinite(timestamp) || Date.now() - timestamp > SIGNAL_STALE_AFTER_MS) {
+      return (
+        <div role="status" className="mb-6 rounded-lg border border-yellow-500/30 bg-yellow-500/5 px-4 py-2.5 text-xs text-yellow-200">
+          Snapshot sinyal terakhir tersimpan lebih dari 30 menit lalu atau waktunya tidak tersedia. Sistem belum menyediakan heartbeat pemeriksaan status terpisah, jadi kesegaran status dan hasil tidak dapat dipastikan dari timestamp ini saja.
+        </div>
+      );
+    }
     return null;
   }
 

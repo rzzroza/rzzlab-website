@@ -4,8 +4,8 @@ import { MANDATORY_FACTORS } from "./types";
 export interface ConfluenceResult {
   score: number; // -1.00 to +1.00
   bias: "LONG" | "SHORT" | "NEUTRAL";
-  confidence: number; // 0 to 100
-  estimatedWinRate: number; // 0 to 100 (%)
+  confidence: number; // deterministic alignment score 0-100, not a probability
+  heuristicPublishScore: number; // internal filter only; not a calibrated probability
   alignedCategories: number; // 0 to 4
   categoryBreakdown: Record<string, { bullish: number; bearish: number; neutral: number }>;
 }
@@ -21,10 +21,8 @@ const defMap = new Map<FactorKey, string>(
 );
 
 /**
- * Menghitung Confluence Score dan Estimasi Winrate berdasarkan 20 Faktor.
- * - Single technical chart winrate: ~50% (baseline pasar).
- * - Konfluensi multi-faktor (On-chain, Makro, Institusi, Derivatif)
- *   memberikan edge statistik sehingga winrate terdorong ke 70% - 85%.
+ * Menghitung skor konfluensi dan indeks alignment heuristik dari faktor.
+ * Tidak ada kalibrasi probabilitas atau bukti edge statistik out-of-sample.
  */
 export function calculateConfluence(factors: Factor[]): ConfluenceResult {
   if (!factors || factors.length === 0) {
@@ -32,7 +30,7 @@ export function calculateConfluence(factors: Factor[]): ConfluenceResult {
       score: 0,
       bias: "NEUTRAL",
       confidence: 50,
-      estimatedWinRate: 50,
+      heuristicPublishScore: 50,
       alignedCategories: 0,
       categoryBreakdown: {},
     };
@@ -86,9 +84,8 @@ export function calculateConfluence(factors: Factor[]): ConfluenceResult {
     Math.round(50 + absScore * 40 + alignedCategories * 2)
   );
 
-  // Estimasi Winrate:
-  // Baseline 50% + edge konfluensi (hingga +28%) + bonus keselarasan 4 kategori (hingga +8%)
-  const estimatedWinRate = Math.min(
+  // Legacy gate heuristic untuk kandidat publish eksplisit; bukan win rate terukur.
+  const heuristicPublishScore = Math.min(
     88,
     Math.round(50 + absScore * 30 + alignedCategories * 2.5)
   );
@@ -97,7 +94,7 @@ export function calculateConfluence(factors: Factor[]): ConfluenceResult {
     score,
     bias,
     confidence,
-    estimatedWinRate,
+    heuristicPublishScore,
     alignedCategories,
     categoryBreakdown,
   };
@@ -112,6 +109,7 @@ export async function getLiveFearAndGreed(): Promise<FearAndGreedData | null> {
     const res = await fetch("https://api.alternative.me/fng/?limit=1", {
       headers: { Accept: "application/json" },
       next: { revalidate: 3600 },
+      signal: AbortSignal.timeout(5_000),
     });
 
     if (!res.ok) return null;
@@ -123,10 +121,16 @@ export async function getLiveFearAndGreed(): Promise<FearAndGreedData | null> {
     const first = json.data?.[0];
     if (!first) return null;
 
+    const value = Number.parseInt(first.value, 10);
+    const timestamp = Number.parseInt(first.timestamp, 10);
+    if (!Number.isInteger(value) || value < 0 || value > 100 || !Number.isFinite(timestamp)) {
+      return null;
+    }
+
     return {
-      value: parseInt(first.value, 10),
+      value,
       classification: first.value_classification,
-      updatedAt: new Date(parseInt(first.timestamp, 10) * 1000).toISOString(),
+      updatedAt: new Date(timestamp * 1000).toISOString(),
     };
   } catch {
     return null;

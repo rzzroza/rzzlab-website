@@ -7,7 +7,7 @@ import { calculateConfluence } from "@/lib/evaluator";
 import { getLivePrices } from "@/lib/prices";
 import { getSignalsSnapshot } from "@/lib/signals";
 import { FACTOR_CATEGORIES, MANDATORY_FACTORS } from "@/lib/types";
-import { cn, formatPrice, formatTimeAgo } from "@/lib/utils";
+import { cn, displaySignalSummary, formatPrice, formatTimeAgo } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +27,7 @@ export default async function SignalDetailPage({
       <>
         <Header />
         <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
-          <DataStatusBanner source={snapshot.source} />
+          <DataStatusBanner source={snapshot.source} updatedAt={snapshot.updatedAt} />
           <p className="text-ink-300">Data sinyal tidak tersedia.</p>
           <Link href="/" className="mt-4 inline-block font-mono text-xs text-accent hover:underline">
             ← Kembali ke feed
@@ -49,10 +49,8 @@ export default async function SignalDetailPage({
         : ((signal.entry - live.price) / signal.entry) * 100
       : null;
 
-  // Kalkulasi confluence & winrate dari 20 faktor
+  // Kalkulasi skor konfluensi heuristik; bukan estimasi probabilitas.
   const confluence = calculateConfluence(signal.factors);
-  // Gunakan winRate dari signal jika ada, fallback ke estimasi konfluensi
-  const displayWinRate = signal.winRate ?? confluence.estimatedWinRate;
 
   // Group factors by category
   const groupedFactors = FACTOR_CATEGORIES.map((cat) => ({
@@ -72,7 +70,7 @@ export default async function SignalDetailPage({
     <>
       <Header />
       <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
-        <DataStatusBanner source={snapshot.source} />
+        <DataStatusBanner source={snapshot.source} updatedAt={snapshot.updatedAt} />
         <Link
           href="/"
           className="mb-6 inline-flex items-center gap-1 font-mono text-xs text-ink-400 transition-colors hover:text-ink-200"
@@ -127,7 +125,7 @@ export default async function SignalDetailPage({
                 >
                   {live.change24h != null
                     ? `${live.change24h >= 0 ? "+" : ""}${live.change24h.toFixed(2)}% 24h`
-                    : live.source ?? "live"}
+                    : live.source ?? "quote tersedia"}
                 </div>
                 {pnlPercent != null && (
                   <div
@@ -147,7 +145,7 @@ export default async function SignalDetailPage({
               <>
                 <div className="text-ink-400">{formatTimeAgo(signal.createdAt)}</div>
                 <div className="mt-1 text-ink-200">
-                  {signal.confidence}% confidence
+                  Skor heuristik {signal.confidence}/100
                 </div>
               </>
             )}
@@ -159,7 +157,7 @@ export default async function SignalDetailPage({
           {live && (
             <div className="rounded-lg border border-accent/30 bg-accent/5 p-4">
               <div className="text-xs uppercase tracking-wider text-ink-400">
-                Live
+                Kutipan harga
               </div>
               <div className="mt-1 font-mono text-lg font-medium text-ink-100">
                 ${formatPrice(live.price)}
@@ -196,21 +194,9 @@ export default async function SignalDetailPage({
         {/* Meta badges */}
         <div className="mb-8 flex flex-wrap gap-6 font-mono text-sm text-ink-300">
           <span>TF {signal.timeframe}</span>
-          <span>R:R {signal.riskReward.toFixed(1)}</span>
+          <span title="Rasio nominal sebelum biaya dan slippage">R:R nominal {signal.riskReward.toFixed(1)}</span>
           <span className="capitalize">{signal.status}</span>
-          <span>{signal.confidence}% conf</span>
-          <span
-            className={cn(
-              "rounded px-2 py-0.5 text-xs font-semibold",
-              displayWinRate >= 75
-                ? "bg-signal-long/15 text-signal-long"
-                : displayWinRate >= 65
-                  ? "bg-yellow-500/15 text-yellow-400"
-                  : "bg-signal-short/15 text-signal-short"
-            )}
-          >
-            WR {displayWinRate}%
-          </span>
+          <span title="Skor deterministik internal; bukan probabilitas menang terukur">Skor heuristik {signal.confidence}/100</span>
         </div>
 
         {/* Analisis Konfluensi */}
@@ -219,17 +205,8 @@ export default async function SignalDetailPage({
             <h2 className="font-mono text-sm font-semibold uppercase tracking-wider text-ink-300">
               Analisis Konfluensi
             </h2>
-            <span
-              className={cn(
-                "rounded-full px-3 py-1 font-mono text-sm font-bold",
-                displayWinRate >= 75
-                  ? "bg-signal-long/15 text-signal-long"
-                  : displayWinRate >= 65
-                    ? "bg-yellow-500/15 text-yellow-400"
-                    : "bg-signal-short/15 text-signal-short"
-              )}
-            >
-              WR {displayWinRate}%
+            <span className="rounded-full border border-base-700 px-3 py-1 font-mono text-xs text-ink-300">
+              Indeks heuristik, bukan win rate
             </span>
           </div>
 
@@ -253,9 +230,9 @@ export default async function SignalDetailPage({
               </div>
             </div>
             <div className="rounded-lg bg-base-900/60 p-3">
-              <div className="text-ink-400">Konfidence</div>
+              <div className="text-ink-400">Indeks heuristik</div>
               <div className="mt-1 text-base font-semibold text-ink-100">
-                {confluence.confidence}%
+                {confluence.confidence}/100
               </div>
             </div>
           </div>
@@ -290,7 +267,7 @@ export default async function SignalDetailPage({
           </div>
 
           <p className="mt-4 font-mono text-[11px] text-ink-500">
-            WR dihitung dari: 50% baseline + konfluensi skor ({confluence.score > 0 ? "+" : ""}{(Math.abs(confluence.score) * 30).toFixed(1)}pp) + keselarasan kategori ({confluence.alignedCategories} × 2.5pp). Maks 88%.
+            Indeks ini adalah skor deterministik internal, bukan win rate hasil observasi/backtest dan bukan peluang profit. Faktor proxy atau asumsi dapat saling berkorelasi; jangan gunakan skor ini sendiri untuk keputusan entry atau ukuran posisi.
           </p>
         </section>
 
@@ -300,7 +277,7 @@ export default async function SignalDetailPage({
             Thesis Analisis
           </h2>
           <p className="rounded-lg border border-base-700/80 bg-base-800/40 p-4 text-sm leading-relaxed text-ink-200 sm:text-base">
-            {signal.summary}
+            {displaySignalSummary(signal.summary)}
           </p>
         </section>
 
@@ -408,9 +385,10 @@ export default async function SignalDetailPage({
 
         <div className="mt-12 rounded-lg border border-base-700 bg-base-800/30 p-4 text-xs leading-relaxed text-ink-400">
           <strong className="text-ink-300">Disclaimer:</strong> Ini bukan saran
-          investasi. Sinyal bersifat edukatif / informatif. Harga live dari
-          Binance (fallback CoinGecko). Trading crypto berisiko tinggi. Selalu
-          gunakan risk management mandiri.
+          investasi. Sinyal bersifat edukatif / informatif. Kutipan harga dari
+          Binance (fallback CoinGecko) dapat memakai cache dan bukan tick real-time.
+          R:R ditampilkan secara nominal sebelum biaya, spread, slippage, dan gap.
+          Trading crypto berisiko tinggi. Selalu gunakan risk management mandiri.
         </div>
       </main>
     </>

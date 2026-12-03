@@ -24,6 +24,7 @@ import type {
   MarketsErrorPayload,
   MarketsPayload,
 } from "@/lib/market-types";
+import { isIsoDateTime } from "@/lib/iso-date";
 
 type SortKey = "rank" | "marketCap" | "volume" | "change24h" | "change7d";
 type SortDirection = "asc" | "desc";
@@ -69,11 +70,14 @@ function formatDate(value: string): string {
   return new Intl.DateTimeFormat("id-ID", {
     dateStyle: "medium",
     timeStyle: "short",
+    timeZone: "Asia/Jakarta",
   }).format(new Date(value));
 }
 
 function ageLabel(value: string): string {
-  const minutes = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 60_000));
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return "waktu tidak diketahui";
+  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
   if (minutes < 1) return "baru saja";
   if (minutes < 60) return `${minutes} mnt lalu`;
   const hours = Math.floor(minutes / 60);
@@ -160,7 +164,10 @@ function SortHeader({
   );
 }
 
-function SignalBadge({ signal }: { signal?: ActiveSignal }) {
+function SignalBadge({ signal, ambiguous = false }: { signal?: ActiveSignal; ambiguous?: boolean }) {
+  if (ambiguous) {
+    return <span className="text-xs text-yellow-300" title="Ticker tidak unik; sinyal tidak dicocokkan otomatis">Ambigu</span>;
+  }
   if (!signal) return <span className="text-xs text-ink-400" title="Tidak ada sinyal aktif">—</span>;
   const isLong = signal.direction === "LONG";
   return (
@@ -191,9 +198,11 @@ function AssetName({ asset }: { asset: MarketAsset }) {
 function MarketCard({
   asset,
   signal,
+  ambiguous,
 }: {
   asset: MarketAsset;
   signal?: ActiveSignal;
+  ambiguous: boolean;
 }) {
   return (
     <article className="rounded-lg border border-base-700 bg-base-800/50 p-4">
@@ -234,7 +243,7 @@ function MarketCard({
         </div>
         <div className="col-span-2 flex items-center justify-between border-t border-base-700 pt-3">
           <span className="text-ink-400">Sinyal aktif</span>
-          <SignalBadge signal={signal} />
+          <SignalBadge signal={signal} ambiguous={ambiguous} />
         </div>
       </div>
     </article>
@@ -258,6 +267,8 @@ export function MarketDashboard({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const cooldownUntilRef = useRef(0);
+  const [cooldownUntil, setCooldownUntil] = useState(0);
   const [query, setQuery] = useState("");
   const [directionFilter, setDirectionFilter] = useState<DirectionFilter>("all");
   const [minimumVolume, setMinimumVolume] = useState(0);
@@ -268,12 +279,26 @@ export function MarketDashboard({
   const [page, setPage] = useState(1);
 
   useEffect(() => {
+    if (cooldownUntil <= 0) return;
+    const timeout = window.setTimeout(() => {
+      cooldownUntilRef.current = 0;
+      setCooldownUntil(0);
+    }, Math.max(0, cooldownUntil - Date.now()));
+    return () => window.clearTimeout(timeout);
+  }, [cooldownUntil]);
+
+  useEffect(() => {
     let mounted = true;
     let requestInFlight = false;
     const controller = new AbortController();
 
     const loadMarkets = async () => {
       if (requestInFlight || document.visibilityState === "hidden") return;
+      if (cooldownUntilRef.current > Date.now()) return;
+      if (cooldownUntilRef.current > 0) {
+        cooldownUntilRef.current = 0;
+        setCooldownUntil(0);
+      }
       requestInFlight = true;
       if (payloadRef.current) setRefreshing(true);
       else setLoading(true);
@@ -284,16 +309,30 @@ export function MarketDashboard({
           signal: controller.signal,
           headers: { Accept: "application/json" },
         });
-        const body = (await response.json()) as MarketsPayload | MarketsErrorPayload;
+        const body = (await response.json()) as unknown;
         if (!response.ok) {
-          const apiError = body as MarketsErrorPayload;
-          throw new Error(apiError.message || "Data pasar belum dapat dimuat.");
+          const apiError = body && typeof body === "object" ? body as MarketsErrorPayload : null;
+          if (apiError?.code === "rate_limited") {
+            const requestedSeconds = Number(apiError.retryAfterSeconds);
+            const retrySeconds = Number.isFinite(requestedSeconds) && requestedSeconds > 0
+              ? Math.min(Math.ceil(requestedSeconds), 900)
+              : 60;
+            const until = Date.now() + retrySeconds * 1000;
+            cooldownUntilRef.current = until;
+            setCooldownUntil(until);
+          }
+          throw new Error(apiError?.message || "Data pasar belum dapat dimuat.");
         }
         const result = body as MarketsPayload;
-        if (!Array.isArray(result.assets) || !result.fetchedAt) {
+        if (
+          !Array.isArray(result.assets) ||
+          !isIsoDateTime(result.fetchedAt)
+        ) {
           throw new Error("Format data pasar tidak sesuai.");
         }
         if (mounted) {
+          cooldownUntilRef.current = 0;
+          setCooldownUntil(0);
           payloadRef.current = result;
           setPayload(result);
           setError(null);
@@ -326,11 +365,26 @@ export function MarketDashboard({
     };
   }, [refreshKey]);
 
-  const signalBySymbol = useMemo(
-    () => new Map(activeSignals.map((signal) => [signal.symbol.toUpperCase(), signal])),
-    [activeSignals]
-  );
   const assets = useMemo(() => payload?.assets ?? [], [payload]);
+  const { signalBySymbol, ambiguousSignalSymbols } = useMemo(() => {
+    const assetCounts = new Map<string, number>();
+    const signalGroups = new Map<string, ActiveSignal[]>();
+    for (const asset of assets) {
+      const symbol = asset.symbol.toUpperCase();
+      assetCounts.set(symbol, (assetCounts.get(symbol) ?? 0) + 1);
+    }
+    for (const signal of activeSignals) {
+      const symbol = signal.symbol.toUpperCase();
+      signalGroups.set(symbol, [...(signalGroups.get(symbol) ?? []), signal]);
+    }
+    const matches = new Map<string, ActiveSignal>();
+    const ambiguous = new Set<string>();
+    for (const [symbol, signals] of signalGroups) {
+      if (signals.length !== 1 || assetCounts.get(symbol) !== 1) ambiguous.add(symbol);
+      else matches.set(symbol, signals[0]);
+    }
+    return { signalBySymbol: matches, ambiguousSignalSymbols: ambiguous };
+  }, [activeSignals, assets]);
 
   const filteredAssets = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -395,11 +449,15 @@ export function MarketDashboard({
 
   const errorBanner = error && (
     <div role="alert" className="mb-5 flex flex-col gap-2 rounded-lg border border-signal-neutral/35 bg-signal-neutral/5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-      <p className="text-sm leading-5 text-ink-200">{error}{payload ? " Menampilkan data terakhir yang berhasil dimuat." : ""}</p>
+      <p className="text-sm leading-5 text-ink-200">
+        {error}{payload ? " Menampilkan data terakhir yang berhasil dimuat." : ""}
+        {cooldownUntil > 0 ? " Sumber meminta jeda; percobaan ulang ditahan sementara." : ""}
+      </p>
       <button
         type="button"
         onClick={() => setRefreshKey((value) => value + 1)}
-        className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-md border border-base-600 px-3 text-xs font-medium text-ink-100 hover:bg-base-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-signal-long"
+        disabled={cooldownUntil > 0}
+        className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-md border border-base-600 px-3 text-xs font-medium text-ink-100 hover:bg-base-700 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-signal-long"
       >
         Coba lagi
       </button>
@@ -434,13 +492,14 @@ export function MarketDashboard({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] uppercase tracking-wider text-ink-300">
           <span>{payload ? `${payload.source} · USD` : "CoinGecko · USD"}</span>
           <span className="hidden text-base-600 sm:inline" aria-hidden="true">/</span>
-          <span>{freshness}</span>
+          <span>{payload ? `Diambil ${freshness}` : freshness}</span>
           <button
             type="button"
             onClick={() => setRefreshKey((value) => value + 1)}
-            disabled={refreshing || loading}
-            aria-label="Perbarui data pasar sekarang"
-            className="ml-auto inline-flex min-h-10 min-w-10 items-center justify-center rounded-md border border-base-600 text-ink-200 transition-colors hover:bg-base-700 disabled:cursor-wait disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-signal-long"
+            disabled={refreshing || loading || cooldownUntil > 0}
+            aria-label={cooldownUntil > 0 ? "Tunggu jeda rate limit sebelum memuat ulang" : "Periksa pembaruan data pasar; cache server sekitar 60 detik"}
+            title="Permintaan mengikuti cache server sekitar 60 detik"
+            className="ml-auto inline-flex min-h-10 min-w-10 items-center justify-center rounded-md border border-base-600 text-ink-200 transition-colors hover:bg-base-700 disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-signal-long"
           >
             <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 ${refreshing ? "animate-spin motion-reduce:animate-none" : ""}`} />
           </button>
@@ -555,6 +614,7 @@ export function MarketDashboard({
             <button
               type="button"
               onClick={() => setRefreshKey((value) => value + 1)}
+              disabled={cooldownUntil > 0}
               className="mt-5 inline-flex min-h-11 items-center justify-center rounded-md border border-base-600 px-4 text-sm text-ink-100 hover:bg-base-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-signal-long"
             >
               Coba muat lagi
@@ -595,7 +655,7 @@ export function MarketDashboard({
                       <TableCell className="text-right font-mono tabular-nums text-ink-200">{formatUsd(asset.marketCap, true)}</TableCell>
                       <TableCell className="text-right font-mono tabular-nums text-ink-200">{formatUsd(asset.totalVolume, true)}</TableCell>
                       <TableCell className="text-right font-mono tabular-nums text-ink-300">{formatCount(asset.circulatingSupply)}</TableCell>
-                      <TableCell><SignalBadge signal={signalBySymbol.get(asset.symbol.toUpperCase())} /></TableCell>
+                      <TableCell><SignalBadge signal={signalBySymbol.get(asset.symbol.toUpperCase())} ambiguous={ambiguousSignalSymbols.has(asset.symbol.toUpperCase())} /></TableCell>
                       <TableCell className="text-right">
                         <a
                           href={`https://www.coingecko.com/en/coins/${encodeURIComponent(asset.id)}`}
@@ -615,7 +675,7 @@ export function MarketDashboard({
 
             <div className="grid gap-3 p-3 md:hidden">
               {pageAssets.map((asset) => (
-                <MarketCard key={asset.id} asset={asset} signal={signalBySymbol.get(asset.symbol.toUpperCase())} />
+                <MarketCard key={asset.id} asset={asset} signal={signalBySymbol.get(asset.symbol.toUpperCase())} ambiguous={ambiguousSignalSymbols.has(asset.symbol.toUpperCase())} />
               ))}
             </div>
           </>

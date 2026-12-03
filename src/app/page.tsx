@@ -53,15 +53,18 @@ export default async function HomePage({
             Active signals
           </h1>
           <p className="mt-2 text-ink-300">
-            Entry, SL, TP untuk BTC dan top crypto berdasarkan kerangka 20
-            faktor pergerakan pasar wajib + harga live.
+            Sinyal untuk watchlist 18 aset berdasarkan kerangka 20 faktor.
+            Markets terpisah memantau hingga 250 aset dan tidak membuat setup entry.
           </p>
           <p className="mt-1 text-sm text-ink-400">
             Bukan saran keuangan. Selalu kelola risiko sendiri.
           </p>
+          <p className="mt-1 text-xs text-ink-500">
+            Harga adalah snapshot dari provider dan dapat tertinggal; bukan tick real-time.
+          </p>
         </section>
 
-        <DataStatusBanner source={snapshot.source} />
+        <DataStatusBanner source={snapshot.source} updatedAt={snapshot.updatedAt} />
 
         {/* Fear & Greed Banner */}
         {fng && (
@@ -69,9 +72,9 @@ export default async function HomePage({
             className={cn(
               "mb-6 flex items-center justify-between rounded-lg border px-4 py-2.5 font-mono text-xs",
               fng.value <= 25
-                ? "border-signal-short/30 bg-signal-short/5 text-signal-short"
+                ? "border-signal-long/30 bg-signal-long/5 text-signal-long"
                 : fng.value >= 75
-                  ? "border-signal-long/30 bg-signal-long/5 text-signal-long"
+                  ? "border-signal-short/30 bg-signal-short/5 text-signal-short"
                   : "border-base-700 bg-base-800/50 text-ink-300"
             )}
           >
@@ -123,7 +126,7 @@ export default async function HomePage({
             <span>{active.length} active</span>
             {hasLive && (
               <span className="rounded bg-signal-long/15 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-signal-long">
-                live
+                snapshot harga
               </span>
             )}
             {snapshot.source === "mock" && (

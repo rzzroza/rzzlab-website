@@ -57,8 +57,8 @@ const NAMES: Record<string, string> = {
   LTC: "Litecoin",
 };
 
-/** Min estimated winrate to auto-publish a candidate */
-const MIN_WR_PUBLISH = 68;
+/** Filter skor heuristik legacy; hanya dipakai pada mode publish eksplisit, bukan probabilitas. */
+const MIN_HEURISTIC_PUBLISH_SCORE = 68;
 /** Min absolute confluence score */
 const MIN_ABS_SCORE = 0.35;
 
@@ -523,12 +523,12 @@ export async function runSemiAutoPipeline(options?: {
     const levels = levelsFromPrice(live.price, direction);
     const publishReady =
       Math.abs(confluence.score) >= MIN_ABS_SCORE &&
-      confluence.estimatedWinRate >= MIN_WR_PUBLISH &&
+      confluence.heuristicPublishScore >= MIN_HEURISTIC_PUBLISH_SCORE &&
       confluence.bias !== "NEUTRAL";
 
     const summaryParts = [
       `Pipeline semi-auto ${direction} ${symbol} @ ${live.price}.`,
-      `Konfluensi skor ${confluence.score >= 0 ? "+" : ""}${confluence.score.toFixed(2)}, WR est. ${confluence.estimatedWinRate}%, kategori sejalan ${confluence.alignedCategories}/4.`,
+      `Skor konfluensi ${confluence.score >= 0 ? "+" : ""}${confluence.score.toFixed(2)}, indeks alignment ${confluence.confidence}/100 (heuristik, bukan win rate), kategori sejalan ${confluence.alignedCategories}/4.`,
       fng
         ? `Fear & Greed ${fng.value} (${fng.classification}).`
         : "Fear & Greed n/a.",
@@ -549,7 +549,6 @@ export async function runSemiAutoPipeline(options?: {
       takeProfit: levels.takeProfit,
       riskReward: levels.riskReward,
       confidence: confluence.confidence,
-      winRate: confluence.estimatedWinRate,
       timeframe: "4H",
       status: "active",
       createdAt: new Date().toISOString(),
@@ -563,7 +562,7 @@ export async function runSemiAutoPipeline(options?: {
 
     if (!publishReady) {
       skipped.push(
-        `${symbol}: konfluensi lemah (score=${confluence.score}, WR=${confluence.estimatedWinRate})`
+        `${symbol}: belum lolos filter heuristik (score=${confluence.score}, gate=${confluence.heuristicPublishScore})`
       );
     } else if (dryRun && currentActiveSymbols.has(candidate.symbol)) {
       skipped.push(`${symbol}: already has active signal`);

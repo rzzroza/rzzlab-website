@@ -9,6 +9,7 @@ import type { LivePrice } from "./types";
 import { chunkArray } from "./utils";
 
 const CHUNK_SIZE = 100;
+const REQUEST_TIMEOUT_MS = 5_000;
 
 /** Base asset → Binance USDT pair */
 function toPair(symbol: string): string {
@@ -50,6 +51,7 @@ async function fetchBinanceChunk(
       const res = await fetch(url, {
         headers: { Accept: "application/json" },
         next: { revalidate: 15 },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
 
       if (!res.ok) {
@@ -90,7 +92,7 @@ async function fetchBinanceChunk(
     const sym = pairToSymbol(row.symbol);
     const price = parseFloat(row.lastPrice);
     const change24h = parseFloat(row.priceChangePercent);
-    if (!Number.isFinite(price)) continue;
+    if (!Number.isFinite(price) || price <= 0) continue;
     out[sym] = {
       symbol: sym,
       price,

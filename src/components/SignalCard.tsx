@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { motion } from "motion/react";
 import type { LivePrice, Signal } from "@/lib/types";
-import { cn, formatPrice, formatTimeAgo } from "@/lib/utils";
+import { cn, displaySignalSummary, formatPrice, formatTimeAgo } from "@/lib/utils";
 import { FactorBadge } from "./FactorBadge";
 
 export function SignalCard({
@@ -88,7 +88,7 @@ export function SignalCard({
                 >
                   {live.change24h != null
                     ? `${live.change24h >= 0 ? "+" : ""}${live.change24h.toFixed(2)}% 24h`
-                    : "live"}
+                    : live.source ?? "Quote tersedia"}
                 </div>
               </>
             ) : (
@@ -97,7 +97,7 @@ export function SignalCard({
                   {formatTimeAgo(signal.createdAt)}
                 </div>
                 <div className="mt-1 font-mono text-sm text-ink-200">
-                  {signal.confidence}% conf
+                  Skor heuristik {signal.confidence}/100
                 </div>
               </>
             )}
@@ -151,7 +151,7 @@ export function SignalCard({
 
         {/* summary */}
         <p className="mb-4 line-clamp-2 text-sm leading-relaxed text-ink-300">
-          {signal.summary}
+          {displaySignalSummary(signal.summary)}
         </p>
 
         {/* factors */}
@@ -170,23 +170,8 @@ export function SignalCard({
         <div className="mt-4 flex items-center justify-between border-t border-base-700/80 pt-3 text-xs text-ink-400">
           <span className="font-mono">{signal.timeframe}</span>
           <div className="flex items-center gap-3 font-mono">
-            {signal.winRate != null && (
-              <span
-                className={cn(
-                  "rounded px-1.5 py-0.5 font-semibold",
-                  signal.winRate >= 75
-                    ? "bg-signal-long/15 text-signal-long"
-                    : signal.winRate >= 65
-                      ? "bg-yellow-500/15 text-yellow-400"
-                      : "bg-signal-short/15 text-signal-short"
-                )}
-              >
-                WR {signal.winRate}%
-              </span>
-            )}
-            <span>
-              {signal.confidence}% · R:R {signal.riskReward.toFixed(1)}
-            </span>
+            <span title="Skor deterministik internal; bukan probabilitas menang terukur">Skor {signal.confidence}/100</span>
+            <span title="Rasio nominal sebelum biaya, spread, slippage, dan gap">R:R nominal {signal.riskReward.toFixed(1)}</span>
           </div>
         </div>
       </Link>

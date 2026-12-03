@@ -44,7 +44,7 @@ export default async function HistoryPage({
   const hitSl = closed.filter((s) => s.status === "hit_sl").length;
   const expired = closed.filter((s) => s.status === "expired").length;
   const resolved = hitTp + hitSl;
-  const winRatePct =
+  const tpSharePct =
     resolved > 0 ? Math.round((hitTp / resolved) * 100) : null;
 
   return (
@@ -57,11 +57,11 @@ export default async function HistoryPage({
           </h1>
           <p className="mt-2 text-ink-300">
             Sinyal yang sudah tertutup: hit take-profit, hit stop-loss, atau
-            expired. Status di-update otomatis dari harga live (cron).
+            expired. Status diperbarui dari pemeriksaan harga spot berkala, bukan rekonstruksi candle; jika TP dan SL tersentuh di antara pemeriksaan, urutan intrabar tidak diketahui.
           </p>
         </section>
 
-        <DataStatusBanner source={snapshot.source} />
+        <DataStatusBanner source={snapshot.source} updatedAt={snapshot.updatedAt} />
 
         {/* Stats */}
         <div className="mb-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -91,13 +91,13 @@ export default async function HistoryPage({
           </div>
           <div className="rounded-lg border border-base-700 bg-base-800/50 p-4">
             <div className="font-mono text-[11px] uppercase tracking-wider text-ink-400">
-              Realized WR
+              TP share
             </div>
             <div className="mt-1 font-mono text-2xl font-semibold text-ink-100">
-              {winRatePct != null ? `${winRatePct}%` : "—"}
+              {tpSharePct != null ? `${tpSharePct}%` : "—"}
             </div>
             <div className="mt-0.5 font-mono text-[10px] text-ink-500">
-              TP / (TP+SL)
+              Hit TP / (Hit TP + Hit SL)
             </div>
           </div>
         </div>
@@ -226,7 +226,7 @@ export default async function HistoryPage({
         </div>
 
         <p className="mt-6 text-center font-mono text-xs text-ink-500">
-          Realized WR = hit_tp / (hit_tp + hit_sl). Expired tidak dihitung.
+          TP share = hit_tp / (hit_tp + hit_sl); expired tidak dihitung. Ini rasio status, bukan probabilitas terkalibrasi; biaya, spread, dan urutan candle tidak diperhitungkan.
           {" "}Sumber: {dataSourceLabel(snapshot.source)}.
         </p>
       </main>

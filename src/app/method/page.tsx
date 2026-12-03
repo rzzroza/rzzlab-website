@@ -115,56 +115,59 @@ export default function MethodPage() {
           </div>
         </section>
 
-        {/* Estimasi Winrate Berbasis Konfluensi */}
+        {/* Skor heuristik; bukan estimasi probabilitas */}
         <section className="mt-10 rounded-xl border border-accent/20 bg-accent/5 p-6">
           <h2 className="font-mono text-base font-semibold text-ink-100">
-            Estimasi Winrate Berbasis Konfluensi
+            Skor Konfluensi Heuristik (Bukan Win Rate)
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-ink-300">
-            Setiap sinyal memiliki estimasi <strong className="text-ink-100">winrate (WR)</strong> yang
-            dihitung secara otomatis dari skor konfluensi 20 faktor. Ini bukan janji profit —
-            melainkan ukuran seberapa kuat alignment semua faktor mendukung arah bias sinyal.
+            Nilai ini adalah <strong className="text-ink-100">skor internal deterministik</strong> dari bias
+            dan bobot faktor; bukan probabilitas menang, bukan hasil backtest/kalibrasi, dan bukan
+            rekomendasi entry atau ukuran posisi. Sebagian faktor menggunakan proxy atau asumsi statis,
+            sehingga belum membuktikan adanya keunggulan statistik.
           </p>
 
           {/* Formula */}
           <div className="mt-5 rounded-lg border border-base-700 bg-base-900/70 p-4 font-mono text-xs">
-            <div className="mb-2 text-ink-400 uppercase tracking-wider">Formula</div>
+            <div className="mb-2 text-ink-400 uppercase tracking-wider">Formula internal yang belum tervalidasi</div>
             <div className="text-ink-200 leading-loose">
               <div>Skor = Σ(bias_value × weight) / Σ(weight)</div>
               <div className="text-ink-400 text-[11px]">— bullish = +1, neutral = 0, bearish = -1</div>
-              <div className="mt-2">WR = min(88%, 50 + |skor| × 30 + kategori_sejalan × 2.5)</div>
+              <div className="mt-2">Indeks alignment = min(95, 50 + |skor| × 40 + kategori_sejalan × 2)</div>
             </div>
           </div>
 
           {/* Range tabel */}
-          <div className="mt-5 grid grid-cols-3 gap-3 text-center font-mono text-xs">
+          <div className="mt-5 grid grid-cols-1 gap-3 text-center font-mono text-xs sm:grid-cols-3">
             <div className="rounded-lg border border-signal-long/30 bg-signal-long/5 p-3">
-              <div className="text-signal-long font-semibold text-sm">≥ 75%</div>
-              <div className="mt-1 text-ink-300">Konfluensi Kuat</div>
-              <div className="mt-1 text-ink-500 text-[10px]">Setup layak entry</div>
+              <div className="text-signal-long font-semibold text-sm">≥ 75 poin</div>
+              <div className="mt-1 text-ink-300">Alignment internal kuat</div>
+              <div className="mt-1 text-ink-500 text-[10px]">Bukan rekomendasi entry</div>
             </div>
             <div className="rounded-lg border border-yellow-500/30 bg-yellow-500/5 p-3">
-              <div className="text-yellow-400 font-semibold text-sm">65–74%</div>
-              <div className="mt-1 text-ink-300">Konfluensi Moderat</div>
-              <div className="mt-1 text-ink-500 text-[10px]">Entry dengan sizing lebih kecil</div>
+              <div className="text-yellow-400 font-semibold text-sm">65–74 poin</div>
+              <div className="mt-1 text-ink-300">Alignment internal moderat</div>
+              <div className="mt-1 text-ink-500 text-[10px]">Bukan aturan ukuran posisi</div>
             </div>
             <div className="rounded-lg border border-signal-short/30 bg-signal-short/5 p-3">
-              <div className="text-signal-short font-semibold text-sm">&lt; 65%</div>
-              <div className="mt-1 text-ink-300">Konfluensi Lemah</div>
-              <div className="mt-1 text-ink-500 text-[10px]">Tunggu / skip</div>
+              <div className="text-signal-short font-semibold text-sm">&lt; 65 poin</div>
+              <div className="mt-1 text-ink-300">Alignment internal rendah</div>
+              <div className="mt-1 text-ink-500 text-[10px]">Bukan instruksi trading</div>
             </div>
           </div>
 
           <p className="mt-4 font-mono text-[11px] text-ink-500">
-            Maks WR di-cap 88% — tidak ada edge yang menghasilkan 100% winrate di pasar nyata.
-            Faktor eksternal (black swan, manipulasi, berita mendadak) selalu mempengaruhi outcome.
+            Pipeline tetap dry-run secara default; publikasi memerlukan pemicu eksplisit. Filter kandidat
+            masih memakai skor heuristik internal, tetapi tidak ada klaim probabilitas atau kalibrasi
+            out-of-sample; skor bukan peluang menang.
           </p>
         </section>
 
         {/* Target & Disclaimer */}
         <div className="mt-10 rounded-lg border border-base-700/70 bg-base-900/60 p-4 font-mono text-xs text-ink-400">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-800 pb-3 text-ink-300">
-            <span>Target: Top ~250 crypto</span>
+            <span>Markets: hingga 250 aset</span>
+            <span>Generator sinyal: watchlist 18 aset</span>
             <span>Akses: 100% Publik (Tanpa Login)</span>
             <span>Budget: Rp 0 (Free-tier stack)</span>
           </div>

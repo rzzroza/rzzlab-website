@@ -1,5 +1,7 @@
 import { unstable_cache } from "next/cache";
 import type { MarketAsset, MarketsPayload } from "@/lib/market-types";
+import { parseRetryAfterSeconds } from "@/lib/retry-after";
+import { isIsoDateTime } from "@/lib/iso-date";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -44,8 +46,24 @@ function asNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
+function asNonNegativeNumber(value: unknown): number | null {
+  const number = asNumber(value);
+  return number !== null && number >= 0 ? number : null;
+}
+
+function asRank(value: unknown): number | null {
+  const number = asNumber(value);
+  return number !== null && Number.isInteger(number) && number > 0 ? number : null;
+}
+
 function asString(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function asDateString(value: unknown): string | null {
+  const string = asString(value);
+  if (!isIsoDateTime(string)) return null;
+  return new Date(string).toISOString();
 }
 
 function toMarketAsset(value: unknown): MarketAsset | null {
@@ -54,23 +72,23 @@ function toMarketAsset(value: unknown): MarketAsset | null {
   const id = asString(row.id);
   const symbol = asString(row.symbol);
   const name = asString(row.name);
-  const currentPrice = asNumber(row.current_price);
-  if (!id || !symbol || !name || currentPrice === null) return null;
+  const currentPrice = asNonNegativeNumber(row.current_price);
+  if (!id || !symbol || !name || currentPrice === null || currentPrice <= 0) return null;
 
   return {
     id,
     symbol: symbol.toUpperCase(),
     name,
-    marketCapRank: asNumber(row.market_cap_rank),
+    marketCapRank: asRank(row.market_cap_rank),
     currentPrice,
     priceChange24h: asNumber(row.price_change_percentage_24h),
     priceChange7d: asNumber(row.price_change_percentage_7d_in_currency),
-    marketCap: asNumber(row.market_cap),
-    totalVolume: asNumber(row.total_volume),
-    circulatingSupply: asNumber(row.circulating_supply),
-    totalSupply: asNumber(row.total_supply),
-    maxSupply: asNumber(row.max_supply),
-    lastUpdated: asString(row.last_updated),
+    marketCap: asNonNegativeNumber(row.market_cap),
+    totalVolume: asNonNegativeNumber(row.total_volume),
+    circulatingSupply: asNonNegativeNumber(row.circulating_supply),
+    totalSupply: asNonNegativeNumber(row.total_supply),
+    maxSupply: asNonNegativeNumber(row.max_supply),
+    lastUpdated: asDateString(row.last_updated),
   };
 }
 
@@ -95,10 +113,10 @@ const getCachedMarkets = unstable_cache(
     }
 
     if (response.status === 429) {
-      const rawRetryAfter = Number(response.headers.get("retry-after"));
-      const retryAfterSeconds = Number.isFinite(rawRetryAfter)
-        ? Math.min(Math.max(rawRetryAfter, 30), 900)
-        : 60;
+      const retryAfterSeconds = parseRetryAfterSeconds(
+        response.headers.get("retry-after"),
+        { fallbackSeconds: 60, minSeconds: 30, maxSeconds: 900 }
+      );
       console.warn("[markets] CoinGecko rate limit reached");
       throw new MarketSourceError(
         "Batas permintaan sumber data pasar sedang tercapai. Data terakhir tetap dapat digunakan.",

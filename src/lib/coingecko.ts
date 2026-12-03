@@ -9,11 +9,13 @@
 
 import type { LivePrice } from "./types";
 import { chunkArray, delay } from "./utils";
+import { parseRetryAfterSeconds } from "./retry-after";
 
 const CHUNK_SIZE = 100;
 const CHUNK_DELAY_MS = 500;
 const INITIAL_BACKOFF_MS = 1500;
 const MAX_RETRIES = 2;
+const REQUEST_TIMEOUT_MS = 5_000;
 
 export const SYMBOL_TO_ID: Record<string, string> = {
   // Core majors & top L1s
@@ -374,18 +376,21 @@ async function fetchCoinGeckoChunk(
       const res = await fetch(url, {
         headers: headers(),
         next: { revalidate: 60 },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
 
       if (res.status === 429) {
         if (attempt < MAX_RETRIES) {
-          const retryAfterHeader = res.headers.get("retry-after");
-          const retryAfterSeconds = retryAfterHeader
-            ? parseFloat(retryAfterHeader)
-            : NaN;
           const backoffMs = INITIAL_BACKOFF_MS * Math.pow(2, attempt);
-          const waitMs = Number.isFinite(retryAfterSeconds)
-            ? Math.min(Math.max(retryAfterSeconds * 1000, backoffMs), 10000)
-            : backoffMs;
+          const retryAfterSeconds = parseRetryAfterSeconds(
+            res.headers.get("retry-after"),
+            { fallbackSeconds: backoffMs / 1000, maxSeconds: 900 }
+          );
+          const waitMs = Math.max(backoffMs, retryAfterSeconds * 1000);
+          if (waitMs > 10_000) {
+            console.warn("[coingecko] Retry-After exceeds local wait budget; skipping chunk retry");
+            return {};
+          }
           console.warn(
             `[coingecko] HTTP 429 rate-limited; retrying chunk in ${waitMs}ms (attempt ${attempt + 1}/${MAX_RETRIES})`
           );
@@ -411,14 +416,14 @@ async function fetchCoinGeckoChunk(
 
       for (const [id, row] of Object.entries(data)) {
         const syms = ID_TO_SYMBOLS[id];
-        if (!syms || typeof row.usd !== "number") continue;
+        if (!syms || typeof row.usd !== "number" || !Number.isFinite(row.usd) || row.usd <= 0) continue;
         for (const symbol of syms) {
           if (!requestedSet.has(symbol)) continue;
           out[symbol] = {
             symbol,
             price: row.usd,
             change24h:
-              typeof row.usd_24h_change === "number"
+              typeof row.usd_24h_change === "number" && Number.isFinite(row.usd_24h_change)
                 ? row.usd_24h_change
                 : null,
             updatedAt: now,
