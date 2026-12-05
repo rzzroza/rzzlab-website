@@ -1,7 +1,7 @@
 /**
- * Semi-otomatis pipeline (keputusan 3B).
- * Membangun kandidat sinyal dengan SEMUA 20 faktor wajib dari data publik free-tier.
- * Bukan black-box: setiap faktor punya bias + note + weight; publish hanya jika konfluensi cukup.
+ * Pipeline diagnostik legacy untuk kerangka 20 faktor.
+ * Input faktor belum semuanya terukur atau tervalidasi; outputnya bukan entry signal.
+ * Publikasi tetap diblokir sampai gate berbasis bukti dan freshness tersedia.
  */
 
 import { calculateConfluence, getLiveFearAndGreed } from "./evaluator";
@@ -57,10 +57,8 @@ const NAMES: Record<string, string> = {
   LTC: "Litecoin",
 };
 
-/** Filter skor heuristik legacy; hanya dipakai pada mode publish eksplisit, bukan probabilitas. */
-const MIN_HEURISTIC_PUBLISH_SCORE = 68;
-/** Min absolute confluence score */
-const MIN_ABS_SCORE = 0.35;
+const PUBLICATION_BLOCKED_REASON =
+  "Publikasi dinonaktifkan sampai gate entry berbasis bukti dan freshness divalidasi.";
 
 type Bias = Factor["bias"];
 
@@ -472,6 +470,17 @@ export async function runSemiAutoPipeline(options?: {
   const publish = options?.publish === true;
   const repository = getSignalsRepository();
 
+  if (publish) {
+    return {
+      candidates: [],
+      published: [],
+      skipped: [PUBLICATION_BLOCKED_REASON],
+      dryRun: true,
+      errors: [PUBLICATION_BLOCKED_REASON],
+      source: repository.source,
+    };
+  }
+
   const [prices, fng] = await Promise.all([
     getLivePrices(symbols),
     getLiveFearAndGreed(),
@@ -481,26 +490,6 @@ export async function runSemiAutoPipeline(options?: {
   const published: string[] = [];
   const skipped: string[] = [];
   const errors: string[] = [];
-  let current;
-  try {
-    current = await repository.read();
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return {
-      candidates,
-      published,
-      skipped,
-      dryRun: true,
-      errors: [`read: ${message}`],
-      source: repository.source,
-    };
-  }
-  const dryRun = !publish || repository.source === "github-raw";
-  const currentActiveSymbols = new Set(
-    current.signals
-      .filter((signal) => signal.status === "active")
-      .map((signal) => signal.symbol.toUpperCase())
-  );
 
   for (const symbol of symbols) {
     const live = prices[symbol.toUpperCase()];
@@ -521,10 +510,7 @@ export async function runSemiAutoPipeline(options?: {
             : "LONG";
 
     const levels = levelsFromPrice(live.price, direction);
-    const publishReady =
-      Math.abs(confluence.score) >= MIN_ABS_SCORE &&
-      confluence.heuristicPublishScore >= MIN_HEURISTIC_PUBLISH_SCORE &&
-      confluence.bias !== "NEUTRAL";
+    const publishReady = false;
 
     const summaryParts = [
       `Pipeline semi-auto ${direction} ${symbol} @ ${live.price}.`,
@@ -535,7 +521,7 @@ export async function runSemiAutoPipeline(options?: {
       live.change24h != null
         ? `24h ${live.change24h >= 0 ? "+" : ""}${live.change24h.toFixed(2)}%.`
         : "",
-      "Faktor tanpa data free-tier ditandai neutral dengan alasan — bukan diabaikan.",
+      "Output diagnostik: sebagian faktor memakai proxy/asumsi dan tidak memvalidasi entry.",
     ];
 
     const id = `pipe-${symbol.toLowerCase()}-${Date.now().toString(36)}`;
@@ -559,59 +545,10 @@ export async function runSemiAutoPipeline(options?: {
     };
 
     candidates.push(candidate);
-
-    if (!publishReady) {
-      skipped.push(
-        `${symbol}: belum lolos filter heuristik (score=${confluence.score}, gate=${confluence.heuristicPublishScore})`
-      );
-    } else if (dryRun && currentActiveSymbols.has(candidate.symbol)) {
-      skipped.push(`${symbol}: already has active signal`);
-    }
+    skipped.push(`${symbol}: ${PUBLICATION_BLOCKED_REASON}`);
   }
 
-  if (dryRun) {
-    if (publish && repository.source === "github-raw") {
-      errors.push("write: repository is read-only (configure GITHUB_DATA_TOKEN)");
-    }
-    return { candidates, published, skipped, dryRun, errors, source: repository.source };
-  }
-
-  try {
-    const result = await repository.update((latest) => {
-      const activeSymbols = new Set(
-        latest.signals
-          .filter((signal) => signal.status === "active")
-          .map((signal) => signal.symbol.toUpperCase())
-      );
-      const now = new Date().toISOString();
-      const toPublish = candidates.filter((candidate) => {
-        if (!candidate.publishReady) return false;
-        if (activeSymbols.has(candidate.symbol)) {
-          skipped.push(`${candidate.symbol}: already has active signal`);
-          return false;
-        }
-        activeSymbols.add(candidate.symbol);
-        return true;
-      });
-
-      if (toPublish.length === 0) {
-        return { next: latest, result: [] };
-      }
-
-      const signals = [...toPublish, ...latest.signals];
-      return {
-        next: { ...latest, updatedAt: now, signals },
-        result: toPublish,
-      };
-    });
-
-    published.push(...result.map((candidate) => candidate.symbol));
-    return { candidates, published, skipped, dryRun: false, errors, source: repository.source };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    errors.push(`write: ${message}`);
-    return { candidates, published, skipped, dryRun: true, errors, source: repository.source };
-  }
+  return { candidates, published, skipped, dryRun: true, errors, source: repository.source };
 }
 
 export { WATCHLIST };
