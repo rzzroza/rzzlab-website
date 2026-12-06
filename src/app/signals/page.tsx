@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Signals | rzzLAB",
   description:
-    `Feed setup aktif rzzLAB dari watchlist 18 aset, terpisah dari pemantauan Markets hingga ${MARKET_ASSET_LIMIT.toLocaleString("id-ID")} aset teratas.`,
+    `Feed sinyal publik rzzLAB. Selector 15 aset dari Markets masih dry-run dan tidak membuat atau memublikasikan setup otomatis. Markets mencakup hingga ${MARKET_ASSET_LIMIT.toLocaleString("id-ID")} aset teratas.`,
 };
 
 export default async function SignalsPage({
@@ -65,8 +65,7 @@ export default async function SignalsPage({
           </p>
           <h1 className="page-title mt-3">Active signals</h1>
           <p className="mt-2 text-ink-300">
-            Sinyal untuk watchlist 18 aset berdasarkan kerangka 20 faktor.
-            Markets terpisah memantau hingga {MARKET_ASSET_LIMIT.toLocaleString("id-ID")} aset teratas dan tidak membuat setup entry.
+            Feed ini menampilkan snapshot sinyal yang tersedia. Selector pipeline memilih 15 aset untuk dry-run, tetapi tidak menghasilkan setup. Markets terpisah memantau hingga {MARKET_ASSET_LIMIT.toLocaleString("id-ID")} aset teratas.
           </p>
           <p className="mt-1 text-sm text-ink-400">
             Bukan saran keuangan. Selalu kelola risiko sendiri.

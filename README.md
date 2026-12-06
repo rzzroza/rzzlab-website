@@ -1,231 +1,110 @@
 # rzzLAB
 
-Public crypto market monitor and trading signals — Markets covers the top 1,000 by market cap; the signal watchlist remains separate at 18 assets.
+Pemantau pasar kripto publik dengan feed sinyal terpisah. Markets mengambil hingga 1.000 aset teratas berdasarkan kapitalisasi pasar. Selector pipeline menyaring 15 aset untuk pemeriksaan dry-run, tetapi saat ini tidak membuat kandidat, level entry, atau sinyal.
 
-**Entry · SL · TP** berdasarkan analisis multi-faktor wajib + harga live.
+## Status implementasi
 
-> **Aturan inti:** Setiap sinyal entry **wajib** dibentuk dari 20 faktor pergerakan pasar di bawah. Tidak ada sinyal yang boleh dipublikasikan tanpa mempertimbangkan kerangka ini (bias bullish / bearish / neutral + catatan singkat per faktor yang relevan).
+| Bagian | Kondisi saat ini |
+|---|---|
+| Markets | Mengambil universe CoinGecko USD berdasarkan urutan kapitalisasi pasar, 4 halaman x 250 aset. |
+| Selector watchlist | Memilih 15 aset hanya bila snapshot lengkap dan semua filter terpenuhi. Hasilnya untuk diagnostik dry-run, bukan sinyal. |
+| Feed sinyal | Membaca snapshot JSON dari repo data terpisah. Sinyal yang sudah ada tidak dihapus oleh selector. |
+| Faktor | Kerangka 20 faktor dipertahankan. Pipeline belum mengumpulkan dan memvalidasi semua faktor untuk entry. |
+| Publikasi otomatis | Dinonaktifkan. Opsi `--publish` dan `PUBLISH=1` ditolak sebelum membaca snapshot. Tidak ada order trading. |
+| Jadwal Actions | Pemeriksaan status TP/SL berjalan tiap 15 menit. Pipeline selector dijalankan dry-run tiap 6 jam, bukan scan entry. |
+| Repository website | `rzzroza/rzzlab-website`, branch `main`, terhubung ke project Vercel `rzzlab-website`. Repo lama `rzzroza/rzzlab` bukan target perubahan. |
+| Domain | `rzzlab.xyz` dan `www.rzzlab.xyz` tercatat sebagai domain production project website. |
 
----
+## Pemilihan 15 aset
 
-## Keputusan produk (tetap — jangan dibelokkan saat garap)
+Pada setiap pemanggilan pipeline, kode mengambil empat halaman Markets CoinGecko dalam USD, masing-masing 250 aset. Snapshot harus memuat tepat 1.000 aset, rank 1 sampai 1.000 tanpa duplikasi atau celah, ID provider unik, metadata sumber yang sesuai, serta hash yang cocok dengan isinya.
 
-Dikunci dari konfirmasi pemilik: **1B · 2A · 3B · 4A · 5A** + **anti-ai-website skill**.
+Selector hanya memilih aset dengan simbol unik, volume 24 jam sekurangnya US$10 juta, timestamp quote tidak lebih lama dari 15 menit, dan timestamp snapshot tidak lebih lama dari 15 menit. Aset yang dikenal sebagai stablecoin dikecualikan melalui daftar ID dan simbol eksplisit. Daftar tersebut belum lengkap, jadi hasil selector belum menjamin klasifikasi stablecoin yang menyeluruh. Jika kurang dari 15 aset lolos, selector abstain dan tidak mengembalikan watchlist parsial.
 
-| # | Topik | Keputusan |
-|---|--------|-----------|
-| **1B** | **Cakupan aset** | Markets memantau hingga **1.000 aset teratas berdasarkan market cap**. Generator sinyal tetap memakai watchlist terpisah 18 aset; katalog Markets tidak membuat kandidat maupun memublikasikan sinyal. |
-| **2A** | **Akses / login** | **MVP 100% publik.** Siapa saja lihat tanpa akun. Tidak ada area member di scope ini. |
-| **3B** | **Input sinyal** | **Semi-otomatis dari data** (free-tier aware): pipeline/data membantu menyusun kandidat + faktor; tetap dalam batas API gratis. Bukan pure manual-only, bukan black-box bot tanpa kerangka 20 faktor. |
-| **4A** | **Halaman `/method`** | **Mirror penuh 20 faktor** seperti di README (bukan versi dipotong). Sumber kebenaran sama antara docs dan UI. |
-| **5A** | **Strategi bisnis** | **Tidak dicantumkan** di README/produk teknis. Tidak ada section monetisasi, membership berbayar, atau alert premium. |
-| — | **Budget** | **Rp 0** — Vercel free, GitHub data repo + Actions, API publik Binance/CoinGecko. |
-| — | **Design** | Wajib **anti-ai-website skill**: human-crafted, tidak terlihat template AI generik. Jelas, simpel, modern, profesional, data-dense trading desk — bukan hero generik + features + pricing + CTA. |
+Snapshot menyertakan versi `coingecko-top-1000-v1`, waktu pengambilan, jumlah halaman, status kelengkapan, dan SHA-256 sebagai identitas isi data. Selector tidak membuat kandidat, entry, stop loss, take profit, tidak menulis `data/signals.json`, dan tidak memublikasikan apa pun.
 
-Kalau suatu fitur bertentangan dengan tabel di atas, **tabel ini yang menang** sampai README diubah sengaja.
+## Kerangka 20 faktor
 
----
+Daftar berikut adalah kerangka trigger dan indikator rancangan untuk sistem sinyal. Indikator ini bukan bukti bahwa data sudah tersedia, diperbarui, berlisensi, tervalidasi, atau dipakai oleh pipeline saat ini.
 
-## 20 Faktor wajib (kerangka sinyal)
+### On-chain dan suplai
 
-### On-Chain & Suplai
-1. **Supply & Demand** — penawaran vs permintaan di pasar
-2. **Max supply Bitcoin** — batas 21 juta koin
-3. **Bitcoin halving** — pemotongan block reward tiap ~4 tahun
-4. **Biaya mining & hash rate** — biaya produksi + keamanan jaringan
-5. **Token burn, vesting & tokenomics** — mekanisme suplai aset non-BTC
-6. **Upgrade jaringan & hard fork** — perubahan protokol yang memengaruhi nilai
+1. **Supply dan demand pasar spot:** signed spot flow 15 menit, imbalance order book, spread, depth, turnover, dan cakupan venue.
+2. **Maximum supply Bitcoin:** cap konsensus, estimasi issuance kumulatif dan sisa suplai, dengan konfigurasi bersumber.
+3. **Siklus Bitcoin halving:** tinggi blok, epoch, progres menuju halving, blok tersisa, dan subsidi blok.
+4. **Biaya mining dan hash rate:** hash rate beserta window, difficulty, hashprice, biaya atau asumsi energi, dan status PoW/PoS.
+5. **Burn, vesting, unlock, dan tokenomics:** jadwal serta jumlah unlock, circulating/total supply, gross issuance, gross burn, dan status finalitas.
+6. **Upgrade jaringan dan hard fork:** chain, status proposal hingga aktivasi, waktu/tinggi blok efektif, dan sumber pengumuman.
 
-### Makro & Regulasi
-7. **Suku bunga bank sentral (The Fed)** — kebijakan moneter global
-8. **Inflasi & kekuatan USD (DXY)** — daya beli & tekanan risk assets
-9. **Regulasi, pajak & kebijakan pemerintah** — kepatuhan & akses pasar
-10. **Geopolitik & krisis perbankan** — shock likuiditas & safe-haven flows
+### Makro dan regulasi
 
-### Institusi & Likuiditas
-11. **Net inflow/outflow Spot ETF & institusi** — arus dana terstruktur
-12. **Adopsi korporasi & negara** — treasury, legal tender, partnership
-13. **Aktivitas whale & exchange inflow/outflow** — distribusi & tekanan jual/beli besar
-14. **Minting & suplai stablecoin (USDT, USDC)** — proxy likuiditas on-ramp
-15. **Listing di bursa utama** — akses retail & volume baru
+7. **Suku bunga bank sentral, termasuk Federal Reserve:** target range, effective rate, interest on reserve balances, dan tanggal efektif.
+8. **Inflasi dan kekuatan dolar AS:** headline/core CPI dengan periode rujukan, ekspektasi inflasi, dan DXY. Broad-dollar index harus dilabeli sebagai proxy, bukan DXY.
+9. **Regulasi, pajak, dan kebijakan pemerintah:** yurisdiksi, sumber, status proposal/final/berlaku/dicabut, dan tanggal efektif.
+10. **Geopolitik dan risiko perbankan:** peristiwa bertanggal, actor/lokasi, indikator likuiditas dan perbankan sesuai cadence sumber.
 
-### Derivatif, Psikologi & Ekosistem
-16. **Likuidasi leverage & open interest** — crowding & cascade risk
-17. **Funding rate pasar futures** — bias long/short spekulatif
-18. **Sentimen media, FOMO & FUD (Fear & Greed Index)** — ekstrem psikologi
-19. **Hack, eksploitasi & kegagalan protokol** — risk event & contagion
-20. **Adopsi ekosistem, pengguna aktif & TVL** — fundamental utility on-chain
+### Institusi dan likuiditas
 
-### Cara dipakai di produk
-- Setiap sinyal menyimpan **breakdown faktor** (bias + note + weight).
-- Faktor yang tidak material untuk setup tersebut boleh ditandai **neutral** dengan alasan singkat — bukan diabaikan diam-diam.
-- Entry / SL / TP harus konsisten dengan bobot faktor yang dominan (bukan chart-only).
-- Semi-otomatis (3B): data/API boleh mengisi kandidat & metrik; keputusan publish tetap menghormati 20 faktor.
+11. **Arus Spot ETF dan institusi:** holdings/as-of date, creation-redemption, arus bersih, serta cakupan fund dan periode.
+12. **Adopsi korporasi dan negara:** holdings milik sendiri, jumlah unit, filing/pengumuman, dan status hukum yang berlaku.
+13. **Aktivitas whale serta arus exchange:** inflow, outflow, netflow, transfer, dan whale ratio hanya dengan denominator valid.
+14. **Penerbitan dan suplai stablecoin:** suplai beredar per chain, gross mint/burn, net issuance, serta pemisahan token bridge/wrapped.
+15. **Listing dan status aset di bursa:** venue dan pair spot, status live/halt/delist, tahap listing, dan waktu pengumuman.
 
----
+### Derivatif, psikologi, dan ekosistem
 
-## Target strategi
+16. **Likuidasi dan open interest:** OI serta perubahan per venue/kontrak, long/short liquidation notional, interval, dan cakupan.
+17. **Funding rate futures:** indicative dan settled rate, venue/kontrak, interval pembayaran, serta waktu settlement berikutnya.
+18. **Sentimen media dan Fear & Greed:** index bertanggal, volume/sentiment sosial, aset yang dicakup, dan waktu publikasi.
+19. **Insiden peretasan, exploit, dan kegagalan protokol:** status insiden, waktu kejadian/publikasi, sumber bukti, chain/protokol, dan aset terdampak.
+20. **Aktivitas ekosistem, pengguna, dan TVL:** active addresses, transaksi, TVL, fees/revenue, definisi metrik, dan pemetaan aset ke chain/protokol.
 
-### Tujuan produk
-| Target | Keterangan |
-|--------|------------|
-| Publik | 100% tanpa login (2A) |
-| Fokus aset | **Markets: top 1.000** berdasarkan market cap; **Signals: watchlist 18 aset** |
-| Output sinyal | **Entry · Stop Loss · Take Profit** (bisa multi-TP) |
-| Metodologi | Wajib 20 faktor + teknikal / orderflow sebagai konfirmasi |
-| Input | Semi-otomatis dari data, free-tier (3B) |
-| Transparansi | Breakdown faktor, confidence, R:R, timeframe |
-| Harga live | Entry vs pasar (Binance → CoinGecko) |
-| Budget | **Rp 0** |
-| Design | **anti-ai-website skill** — bukan template AI |
-| Bisnis di README | Tidak ada (5A) |
+Indikator spot, OI, funding, berita, listing, dan insiden tertentu mungkin cepat bila ingestion, timestamp, cakupan, freshness, dan lisensinya terbukti. Banyak faktor lain bersifat statis, harian, mingguan, bulanan, atau event-driven. Memindai tiap 15 menit tidak membuat sumber yang lambat menghasilkan pembacaan baru.
 
-### Target kualitas sinyal
-- Tidak ada sinyal “entry only dari chart” tanpa konteks 20 faktor.
-- Confidence mencerminkan alignment faktor.
-- Status: `active` → `hit_tp` / `hit_sl` / `expired`.
-- Disclaimer selalu terlihat.
+Sebelum sinyal otomatis dapat dipublikasikan, setiap faktor yang diwajibkan perlu memiliki sumber yang diizinkan, waktu observasi, unit, cakupan, aturan freshness, status data, serta perilaku saat datanya hilang atau tidak berlaku. Data stale atau tidak lengkap harus menyebabkan abstain, bukan diganti dengan nol, netral, atau nilai lama. Trigger entry, validasi candle, aturan SL/TP, lisensi redistribusi, serta pengujian out-of-sample juga belum disahkan.
 
-### Target teknis / infrastruktur
-| Layer | Target |
-|-------|--------|
-| Frontend | Next.js 15 App Router, TypeScript, Tailwind |
-| Design system | anti-ai-website (human, sharp, data-dense) |
-| Animasi | GSAP, Motion, Lenis |
-| Data sinyal | GitHub data repo (JSON terversi) + GitHub Actions writer |
-| Input / pipeline | Semi-otomatis + free-tier APIs |
-| Harga | Binance (utama), CoinGecko (fallback) |
-| Hosting | Vercel |
-| Domain | rzzlab.xyz (+ www) |
-| Deploy | Git push → production |
+## Skor dan batas penggunaan
 
-### Roadmap arah
-1. **MVP** — feed + detail + live price + GitHub data repo, UI anti-AI  
-2. **Data** — schema 20 faktor dan watchlist 18 aset untuk sinyal; Markets mengambil top 1.000 CoinGecko lewat empat halaman @ 250 aset
-3. **Pipeline semi-otomatis** — kandidat sinyal dari data publik (rate-limit safe)  
-4. **`/method`** — mirror penuh 20 faktor (4A)  
-5. **Opsional** — filter pair, riwayat closed (tetap publik, tanpa paywall)
+Skor konfluensi atau confidence yang masih terlihat pada rekaman sinyal lama adalah skor heuristik deterministik. Skor tersebut bukan probabilitas keberhasilan terkalibrasi, bukan win rate, dan bukan ukuran posisi. Pipeline selector yang aktif tidak memakai skor tersebut untuk membuat atau memublikasikan entry.
 
----
+rzzLAB hanya memublikasikan informasi. Sistem ini tidak melakukan trading, menempatkan order, atau mengelola dana. Konten bukan nasihat keuangan. Perdagangan aset kripto memiliki risiko kehilangan modal.
 
-## Struktur web
+## Arsitektur
 
-### Peta halaman (URL)
-```
-/                     → Ringkasan pasar dan sinyal
-/signals              → Feed sinyal aktif + filter
-/signals/[id]         → Detail sinyal + full factor breakdown
-/markets              → Universe Markets hingga 1.000 aset
-/history              → Riwayat sinyal
-/method               → Mirror penuh 20 faktor (sama dengan README)
+- Website: Next.js 15 App Router, TypeScript, Tailwind CSS.
+- Markets: CoinGecko Markets API, 1.000 aset dalam empat halaman.
+- Feed sinyal: file `data/signals.json` pada `rzzroza/rzzlab-data`.
+- Workflow data: Actions di repo data membaca kode website dengan token baca-saja dan mengakses file data pada checkout Actions.
+- Harga untuk sinyal yang sudah ada: Binance dengan fallback CoinGecko.
+- Hosting: Vercel project `rzzlab-website`, domain production `rzzlab.xyz` dan `www.rzzlab.xyz`.
+
+### Workflow repo data
+
+File `.github/workflows/update-signals.yml` di `rzzroza/rzzlab-data` memeriksa lifecycle status sinyal setiap 15 menit. Jadwal kedua menjalankan `npm run job:pipeline` setiap 6 jam; job tersebut hanya mencetak hasil dry-run dan tidak menulis sinyal. Tidak ada workflow publisher aktif.
+
+Secret `WEBSITE_REPO_READ_TOKEN` dipakai Actions untuk membaca repo website. Jangan menyalin atau memperluas hak token tersebut. Data repo menyimpan snapshot sinyal, sedangkan kode website permanen hanya di `rzzroza/rzzlab-website`.
+
+### Halaman
+
+- `/` ringkasan feed sinyal dan Markets.
+- `/signals` feed sinyal aktif.
+- `/signals/[id]` detail sinyal dan faktor yang tersimpan.
+- `/markets` tabel aset Markets.
+- `/history` riwayat sinyal.
+- `/method` kerangka 20 faktor serta batasan skor.
+- `/api/markets` endpoint data Markets.
+
+## Konfigurasi lokal
+
+```bash
+npm ci
+cp .env.example .env.local
+npm run dev
 ```
 
-### Tree repo lengkap
-```
-rzzlab/
-├── .env.example
-├── .gitignore
-├── README.md                 # Sumber kebenaran arah produk
-├── package.json
-├── next.config.ts
-├── tsconfig.json
-├── postcss.config.mjs
-├── tailwind.config.ts
-├── src/
-│   ├── app/
-│   ├── components/
-│   └── lib/
-└── scripts/
-```
+Variabel inti:
 
-### Root — konfigurasi
-| File | Fungsi |
-|------|--------|
-| `package.json` | Dependensi & script |
-| `next.config.ts` | Next.js |
-| `tsconfig.json` | TS + alias `@/` → `src/` |
-| `tailwind.config.ts` | Tema dark, signal-long/short |
-| `postcss.config.mjs` | Tailwind pipeline |
-| `.env.example` | GitHub data repo, CoinGecko, Binance |
-| `.gitignore` | node_modules, .env.local, build |
-| `README.md` | Keputusan, 20 faktor, struktur, stack |
-
-### `src/app/` — halaman
-```
-src/app/
-├── layout.tsx
-├── globals.css
-├── page.tsx                 → / (ringkasan)
-├── signals/page.tsx         → /signals (feed sinyal aktif)
-├── signals/[id]/page.tsx    → /signals/:id
-├── markets/page.tsx         → /markets (hingga 1.000 aset)
-├── history/page.tsx         → /history
-├── method/page.tsx          → /method (4A: full 20 faktor)
-└── api/markets/route.ts     → /api/markets
-```
-
-### `src/components/`
-```
-Header.tsx | SignalCard.tsx | FactorBadge.tsx | SmoothScroll.tsx
-```
-
-### `src/lib/`
-```
-types.ts | utils.ts | signals.ts | signals-schema.ts | signals-repository.ts | mock-signals.ts
-binance.ts | coingecko.ts | prices.ts
-```
-
-### `scripts/`
-```
-update-status.ts | run-pipeline.ts | seed-data.ts
-```
-
-### Repo data terpisah
-```
-rzzroza/rzzlab-data
-├── data/signals.json                 # sumber data publik (schema v1)
-└── .github/workflows/update-signals.yml  # job status/pipeline + commit
-```
-
-### Alur data
-```
-[GitHub data repo JSON] → getSignalsSnapshot → UI
-[GitHub Actions job] → update-status / pipeline → commit data/signals.json
-[Binance → CoinGecko] → getLivePrices → harga + vs entry
-[Pipeline data semi-auto] → kandidat + metrik faktor (3B, free-tier)
-```
-
-Data repo bersifat publik karena sinyal situs memang publik. Aplikasi membaca
-`raw.githubusercontent.com` tanpa token; job menulis lewat checkout + `GITHUB_TOKEN`
-di repo data. Tidak ada service-role key atau Supabase yang dipakai.
-
-### Prinsip UI (anti-ai-website skill)
-- Dark trading-desk, tipografi tegas, data-dense
-- Hierarki: **Entry > SL > TP**, lalu thesis & faktor
-- Dilarang: hero generik, gradient ungu klise, Inter default stack, “features + pricing + CTA” template
-- Animasi GSAP / Motion / Lenis — halus, fungsional
-
-### Di luar scope (sengaja)
-- Auth / member (bertentangan 2A)
-- Paywall / monetisasi di docs (5A)
-- Bot entry tanpa kerangka 20 faktor
-
----
-
-## Stack
-- Next.js 15 + Tailwind
-- GSAP + Motion + Lenis
-- GitHub data repo (`rzzroza/rzzlab-data`) + GitHub Actions
-- Binance (harga utama) + CoinGecko (fallback)
-- Vercel + **rzzlab.xyz**
-- Design: **anti-ai-website skill**
-
-## Live prices
-1. Binance spot `*/USDT` — cache ~15s  
-2. CoinGecko — fallback  
-
-Env opsional:
-```
+```text
 SIGNALS_DATA_REPO=rzzroza/rzzlab-data
 SIGNALS_DATA_BRANCH=main
 SIGNALS_DATA_PATH=data/signals.json
@@ -233,34 +112,23 @@ COINGECKO_API_KEY=
 BINANCE_API_BASE=https://data-api.binance.vision
 ```
 
-`GITHUB_DATA_TOKEN` hanya diperlukan bila ingin menulis langsung dari Vercel
-(fine-grained PAT, Contents: Read and write pada data repo). Dengan workflow
-GitHub Actions, token ini tidak diperlukan di Vercel.
+`SIGNALS_DATA_URL` dapat mengarahkan pembacaan ke raw URL atau mirror khusus. `SIGNALS_ALLOW_MOCK=1` memaksa data contoh untuk preview UI dan tidak boleh dipakai untuk data produksi. `SIGNALS_DATA_FILE` dapat dipakai untuk membaca dan memperbarui salinan JSON lokal. Pembacaan publik memakai URL raw GitHub. `GITHUB_DATA_TOKEN` membuka jalur GitHub Contents API untuk operasi tulis langsung, tetapi pipeline saat ini tidak memakainya untuk publikasi. Jangan menambahkan token dengan izin write untuk mengaktifkan sistem sinyal lama.
 
-## Local
+## Pemeriksaan lokal
+
 ```bash
-npm install
-cp .env.example .env.local
-npm run dev
+npm test
+npm run typecheck
+npm run build
+npm run job:pipeline
 ```
 
-Untuk memakai salinan data lokal:
-```bash
-SIGNALS_DATA_FILE=/path/ke/rzzlab-data/data/signals.json npm run dev
-```
+`npm run job:pipeline` menjalankan selector dry-run dan mencetak metadata snapshot. Permintaan publish ditolak oleh guard fail-closed. Alias `job:pipeline:publish` telah dihapus.
 
-## Setup production
-1. Connect `rzzroza/rzzlab` → Vercel **rzzlab**
-2. Buat/seed `rzzroza/rzzlab-data` dan aktifkan workflow `update-signals.yml`
-3. Pastikan env Supabase lama dihapus dari Vercel; redeploy
-4. Domain `rzzlab.xyz` / `www`
+## Deployment
 
-### Batas yang perlu diketahui
-- Ini penyimpanan JSON terversi untuk data kecil, bukan database transaksional
-  berkapasitas tinggi. Setiap perubahan menghasilkan satu commit.
-- GitHub Actions dapat tertunda/melewatkan jadwal saat beban tinggi; commit
-  hanya dibuat bila data berubah.
-- Jangan simpan rahasia di repo data. Data repo bersifat publik.
+Perubahan website harus masuk ke `rzzroza/rzzlab-website`, bukan repo `rzzroza/rzzlab`. Push ke branch `main` memicu deployment Vercel yang terhubung. Project lama tidak perlu dihapus atau dipindahkan. Deployment commit `c5b71d2` berstatus READY dan Vercel mengembalikan alias `rzzlab.xyz` serta `www.rzzlab.xyz`.
 
 ## Disclaimer
-Sinyal informatif / edukatif. Bukan saran investasi. Trading crypto berisiko tinggi.
+
+Informasi di rzzLAB bersifat edukatif dan informatif, bukan saran investasi atau ajakan untuk membeli atau menjual aset. Aset kripto sangat volatil. Selalu lakukan riset dan pengelolaan risiko secara mandiri.

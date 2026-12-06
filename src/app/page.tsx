@@ -35,9 +35,7 @@ export default async function HomePage() {
             Pantau pasar dan sinyal dalam satu tempat.
           </h1>
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-300 sm:text-base">
-            Markets memantau hingga {MARKET_ASSET_LIMIT.toLocaleString("id-ID")} aset teratas. Feed sinyal aktif terpisah dan
-            dibuat dari watchlist 18 aset; keberadaan aset di Markets bukan
-            rekomendasi entry.
+            Markets memantau hingga {MARKET_ASSET_LIMIT.toLocaleString("id-ID")} aset teratas berdasarkan market cap. Selector dry-run memilih 15 aset bila seluruh filter terpenuhi, tetapi belum membuat atau memublikasikan sinyal. Daftar pengecualian stablecoin belum lengkap.
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <Link
@@ -75,7 +73,7 @@ export default async function HomePage() {
               {activeCount}
             </p>
             <p className="mt-2 text-sm text-ink-300">
-              Setup yang sudah dipublikasikan dari watchlist sinyal.
+              Jumlah setup aktif yang tersedia pada feed data. Pipeline saat ini tidak membuat sinyal.
             </p>
             <p className="mt-5 text-sm font-medium text-ink-100 group-hover:text-signal-long">
               Buka halaman sinyal <span aria-hidden="true">→</span>
@@ -121,8 +119,7 @@ export default async function HomePage() {
 
         <section className="mt-8 flex flex-col gap-3 border-t border-base-700 pt-5 text-sm text-ink-400 sm:flex-row sm:items-center sm:justify-between">
           <p>
-            Markets mencakup hingga {MARKET_ASSET_LIMIT.toLocaleString("id-ID")} aset teratas; generator sinyal memantau watchlist 18 aset.
-            Keduanya memiliki tujuan berbeda.
+            Markets mencakup hingga {MARKET_ASSET_LIMIT.toLocaleString("id-ID")} aset. Selector memilih 15 aset hanya jika semua filter lolos; hasilnya tetap dry-run dan tidak menjadi sinyal.
           </p>
           <Link
             href="/history"

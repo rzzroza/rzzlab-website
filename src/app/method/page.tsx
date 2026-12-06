@@ -17,11 +17,7 @@ export default function MethodPage() {
             20 Faktor Wajib Analisis
           </h1>
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-300 sm:text-base">
-            Setiap sinyal entry di <strong className="text-ink-100">rzzLAB</strong>{" "}
-            wajib dibentuk dari kerangka 20 faktor pergerakan pasar di bawah ini.
-            Tidak ada sinyal yang dipublikasikan hanya berdasarkan chart teknikal
-            semata tanpa mempertimbangkan gambaran makro, suplai, likuiditas, dan
-            psikologi pasar.
+            Ini adalah kerangka 20 faktor untuk trigger sinyal, bukan klaim bahwa seluruh datanya sudah tersedia atau tervalidasi. Pipeline saat ini hanya memilih 15 aset sebagai dry-run. Pipeline belum membentuk atau memublikasikan entry.
           </p>
         </div>
 
@@ -84,34 +80,27 @@ export default function MethodPage() {
           <div className="mt-4 grid gap-4 text-xs leading-relaxed text-ink-300 sm:grid-cols-2">
             <div className="rounded-lg border border-base-700/60 bg-base-900/50 p-4">
               <strong className="text-ink-100 block mb-1">
-                Breakdown Faktor Transparan
+                Data Faktor Wajib
               </strong>
-              Setiap sinyal entry menyimpan bobot (weight), arah bias (bullish /
-              bearish / neutral), dan catatan singkat evaluasi per faktor.
+              Setiap indikator wajib memerlukan sumber, waktu observasi, unit, cakupan, dan aturan freshness yang dapat diperiksa. Pipeline belum membuat breakdown faktor untuk kandidat otomatis.
             </div>
             <div className="rounded-lg border border-base-700/60 bg-base-900/50 p-4">
               <strong className="text-ink-100 block mb-1">
                 Netral Bukan Diabaikan
               </strong>
-              Faktor yang tidak material untuk setup tertentu tetap ditandai{" "}
-              <span className="text-signal-neutral font-mono">neutral</span>{" "}
-              beserta alasannya, bukan diabaikan diam-diam.
+              Faktor yang tidak berlaku perlu ditandai secara eksplisit. Data yang hilang atau stale tidak boleh dianggap netral dan harus mengikuti aturan abstain.
             </div>
             <div className="rounded-lg border border-base-700/60 bg-base-900/50 p-4">
               <strong className="text-ink-100 block mb-1">
                 Konsistensi Risk Level (SL / TP)
               </strong>
-              Level Entry, Stop Loss, dan Take Profit wajib rasional terhadap
-              bobot faktor yang dominan serta didukung konfirmasi teknikal &amp;
-              orderflow.
+              Entry, Stop Loss, dan Take Profit hanya dapat dibentuk setelah trigger serta gate berbasis candle divalidasi. Pipeline saat ini tidak menghasilkan level tersebut.
             </div>
             <div className="rounded-lg border border-base-700/60 bg-base-900/50 p-4">
               <strong className="text-ink-100 block mb-1">
-                Semi-Otomatis (Keputusan 3B)
+                Status Pipeline
               </strong>
-              Pipeline data publik membantu menyaring kandidat &amp; metrik secara
-              efisien dalam batas free-tier, dengan verifikasi akhir tetap
-              mengacu ke 20 faktor.
+              Selector mengambil 15 aset dari snapshot top-1.000 untuk dry-run. Selector tidak menghitung trigger 20 faktor, membuat kandidat, atau memublikasikan sinyal.
             </div>
           </div>
         </section>
@@ -133,7 +122,7 @@ export default function MethodPage() {
             <div className="mb-2 text-ink-400 uppercase tracking-wider">Formula internal yang belum tervalidasi</div>
             <div className="text-ink-200 leading-loose">
               <div>Skor = Σ(bias_value × weight) / Σ(weight)</div>
-              <div className="text-ink-400 text-[11px]">— bullish = +1, neutral = 0, bearish = -1</div>
+              <div className="text-ink-400 text-[11px]">bullish = +1, neutral = 0, bearish = -1</div>
               <div className="mt-2">Indeks alignment = min(95, 50 + |skor| × 40 + kategori_sejalan × 2)</div>
             </div>
           </div>
@@ -158,9 +147,7 @@ export default function MethodPage() {
           </div>
 
           <p className="mt-4 font-mono text-[11px] text-ink-500">
-            Pipeline tetap dry-run secara default; publikasi memerlukan pemicu eksplisit. Filter kandidat
-            masih memakai skor heuristik internal, tetapi tidak ada klaim probabilitas atau kalibrasi
-            out-of-sample; skor bukan peluang menang.
+            Skor ini bersifat heuristik dan bukan probabilitas menang terkalibrasi. Selector pipeline hanya berjalan sebagai dry-run, tidak membuat kandidat entry, dan selalu menolak publikasi.
           </p>
         </section>
 
@@ -168,9 +155,9 @@ export default function MethodPage() {
         <div className="mt-10 rounded-lg border border-base-700/70 bg-base-900/60 p-4 font-mono text-xs text-ink-400">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base-800 pb-3 text-ink-300">
             <span>Markets: hingga {MARKET_ASSET_LIMIT.toLocaleString("id-ID")} aset teratas</span>
-            <span>Generator sinyal: watchlist 18 aset</span>
+            <span>Pipeline sinyal: dry-run, publikasi nonaktif</span>
             <span>Akses: 100% Publik (Tanpa Login)</span>
-            <span>Budget: Rp 0 (Free-tier stack)</span>
+            <span>Kuota API mengikuti aturan provider</span>
           </div>
           <p className="mt-3 leading-relaxed">
             <strong className="text-ink-200">Disclaimer:</strong> Semua sinyal
