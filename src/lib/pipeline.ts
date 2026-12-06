@@ -1,554 +1,108 @@
-/**
- * Pipeline diagnostik legacy untuk kerangka 20 faktor.
- * Input faktor belum semuanya terukur atau tervalidasi; outputnya bukan entry signal.
- * Publikasi tetap diblokir sampai gate berbasis bukti dan freshness tersedia.
- */
-
-import { calculateConfluence, getLiveFearAndGreed } from "./evaluator";
-import { getLivePrices } from "./prices";
 import { getSignalsRepository, type SignalsRepositorySource } from "./signals-repository";
 import {
-  MANDATORY_FACTORS,
-  type Direction,
-  type Factor,
-  type Signal,
-} from "./types";
-
-/** Majors + liquid alts with CoinGecko/Binance coverage (free-tier safe) */
-const WATCHLIST = [
-  "BTC",
-  "ETH",
-  "SOL",
-  "BNB",
-  "XRP",
-  "ADA",
-  "AVAX",
-  "DOGE",
-  "LINK",
-  "DOT",
-  "SUI",
-  "NEAR",
-  "TON",
-  "ARB",
-  "OP",
-  "APT",
-  "ATOM",
-  "LTC",
-] as const;
-
-const NAMES: Record<string, string> = {
-  BTC: "Bitcoin",
-  ETH: "Ethereum",
-  SOL: "Solana",
-  BNB: "BNB",
-  XRP: "XRP",
-  ADA: "Cardano",
-  AVAX: "Avalanche",
-  DOGE: "Dogecoin",
-  LINK: "Chainlink",
-  DOT: "Polkadot",
-  SUI: "Sui",
-  NEAR: "NEAR Protocol",
-  TON: "Toncoin",
-  ARB: "Arbitrum",
-  OP: "Optimism",
-  APT: "Aptos",
-  ATOM: "Cosmos",
-  LTC: "Litecoin",
-};
+  fetchCoinGeckoMarketUniverse,
+  selectSignalAssets,
+  type MarketUniverseSnapshot,
+  type SelectedMarketAsset,
+} from "./market-universe";
 
 const PUBLICATION_BLOCKED_REASON =
-  "Publikasi dinonaktifkan sampai gate entry berbasis bukti dan freshness divalidasi.";
+  "Publikasi dinonaktifkan: faktor wajib, gate entry berbasis candle, freshness, hak redistribusi, dan validasi out-of-sample belum tervalidasi.";
 
-type Bias = Factor["bias"];
+type SelectedAssetSummary = Pick<
+  SelectedMarketAsset,
+  "providerId" | "symbol" | "name" | "marketCapRank" | "currentPrice" | "totalVolume" | "lastUpdated"
+>;
 
-function factor(
-  key: Factor["key"],
-  label: string,
-  bias: Bias,
-  note: string,
-  weight: number,
-  category?: string
-): Factor {
-  return { key, label, bias, note, weight, category };
+export interface PipelineResult {
+  /** Sinyal sengaja kosong sampai gate entry baru teruji; bukan kandidat entry. */
+  candidates: never[];
+  universeSnapshot: Pick<
+    MarketUniverseSnapshot,
+    "universeVersion" | "snapshotId" | "source" | "currency" | "fetchedAt" | "requestedCount" | "pagesFetched" | "complete"
+  > | null;
+  selectedAssets: SelectedAssetSummary[];
+  published: string[];
+  skipped: string[];
+  dryRun: true;
+  errors: string[];
+  source: SignalsRepositorySource;
+  publicationEnabled: false;
 }
-
-function buildFactors(
-  symbol: string,
-  change24h: number | null,
-  fng: { value: number; classification: string } | null
-): Factor[] {
-  const ch = change24h ?? 0;
-  const momBias: Bias =
-    ch >= 2 ? "bullish" : ch <= -2 ? "bearish" : "neutral";
-  const momNote =
-    change24h == null
-      ? "Perubahan 24h tidak tersedia dari sumber harga"
-      : `Perubahan 24h ${change24h >= 0 ? "+" : ""}${change24h.toFixed(2)}% — momentum ${momBias}`;
-
-  let fngBias: Bias = "neutral";
-  let fngNote = "Fear & Greed tidak tersedia";
-  let fngWeight = 0.5;
-  if (fng) {
-    if (fng.value <= 25) {
-      fngBias = "bullish";
-      fngNote = `Extreme Fear (${fng.value}) — historis sering area akumulasi, bukan capitulation entry otomatis`;
-      fngWeight = 0.78;
-    } else if (fng.value >= 75) {
-      fngBias = "bearish";
-      fngNote = `Extreme Greed (${fng.value}) — risiko overheating & FOMO`;
-      fngWeight = 0.78;
-    } else if (fng.value < 45) {
-      fngBias = "bullish";
-      fngNote = `Fear zone (${fng.value} · ${fng.classification}) — bias hati-hati bullish`;
-      fngWeight = 0.65;
-    } else if (fng.value > 55) {
-      fngBias = "bearish";
-      fngNote = `Greed zone (${fng.value} · ${fng.classification}) — bias hati-hati bearish`;
-      fngWeight = 0.65;
-    } else {
-      fngNote = `Netral (${fng.value} · ${fng.classification})`;
-      fngWeight = 0.55;
-    }
-  }
-
-  const isBtc = symbol === "BTC";
-  const isEth = symbol === "ETH";
-  const isSol = symbol === "SOL";
-  const isBnb = symbol === "BNB";
-  const isL2 = ["ARB", "OP"].includes(symbol);
-  const isHighBeta = ["SOL", "SUI", "NEAR", "APT", "AVAX", "DOGE"].includes(
-    symbol
-  );
-
-  const out: Factor[] = [];
-
-  for (const def of MANDATORY_FACTORS) {
-    const cat = def.category;
-    switch (def.key) {
-      case "supply_demand":
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            momBias,
-            momNote + " (proxy orderflow 24h free-tier)",
-            momBias === "neutral" ? 0.55 : 0.82,
-            cat
-          )
-        );
-        break;
-      case "max_supply_btc":
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            isBtc ? "bullish" : "neutral",
-            isBtc
-              ? "Kelangkaan terprogram 21 juta koin — struktur suplai fixed"
-              : "Metrik khusus Bitcoin; netral untuk aset ini",
-            isBtc ? 0.75 : 0.3,
-            cat
-          )
-        );
-        break;
-      case "btc_halving":
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            isBtc || isHighBeta ? "bullish" : "neutral",
-            isBtc
-              ? "Siklus pasca-halving menekan emisi harian penambang"
-              : isHighBeta
-                ? "Spillover likuiditas high-beta dari siklus BTC sering menguntungkan alt likuid"
-                : "Dampak tidak langsung / netral untuk setup ini",
-            isBtc ? 0.7 : isHighBeta ? 0.58 : 0.45,
-            cat
-          )
-        );
-        break;
-      case "mining_hashrate":
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            isBtc || symbol === "LTC" || symbol === "DOGE" ? "bullish" : "neutral",
-            isBtc || symbol === "LTC" || symbol === "DOGE"
-              ? "Aset terkait PoW — hashrate/biaya produksi relevan secara struktural"
-              : "Aset PoS / non-PoW — faktor mining tidak relevan",
-            isBtc ? 0.68 : symbol === "LTC" || symbol === "DOGE" ? 0.5 : 0.3,
-            cat
-          )
-        );
-        break;
-      case "tokenomics_burn":
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            isBnb || isSol || symbol === "BNB"
-              ? "bullish"
-              : isEth || isL2
-                ? momBias
-                : "neutral",
-            isBnb
-              ? "Auto-Burn kuartalan BNB memangkas suplai menuju target jangka panjang"
-              : isSol
-                ? "Fee burn proporsional aktivitas jaringan Solana"
-                : isEth || isL2
-                  ? "Fee burn / L2 economics bergantung aktivitas; migrasi fee antar layer"
-                  : "Tidak ada mekanisme burn material yang diukur free-tier",
-            isBnb ? 0.85 : isSol ? 0.72 : isEth || isL2 ? 0.6 : 0.4,
-            cat
-          )
-        );
-        break;
-      case "network_upgrade":
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            isSol || symbol === "SUI" || symbol === "APT" ? "bullish" : "neutral",
-            isSol || symbol === "SUI" || symbol === "APT"
-              ? "Roadmap throughput / parallel execution mendukung utility jangka panjang"
-              : "Tidak ada upgrade disruptive yang terukur dari data publik saat ini",
-            isSol || symbol === "SUI" || symbol === "APT" ? 0.68 : 0.45,
-            cat
-          )
-        );
-        break;
-      case "fed_rates":
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            "neutral",
-            "Suku bunga Fed tidak di-fetch live (free-tier); diasumsikan netral sampai data makro diisi",
-            0.5,
-            cat
-          )
-        );
-        break;
-      case "inflation_dxy":
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            "neutral",
-            "DXY/inflasi tidak di-fetch live (free-tier); netral dengan catatan eksplisit",
-            0.5,
-            cat
-          )
-        );
-        break;
-      case "regulation_gov":
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            isBtc || symbol === "XRP" ? "bullish" : "neutral",
-            isBtc
-              ? "Kerangka ETF spot BTC global relatif matang dibanding alt"
-              : symbol === "XRP"
-                ? "Kejelasan regulasi historis XRP mengurangi uncertainty legal relatif"
-                : "Regulasi spesifik aset tidak diverifikasi otomatis — netral",
-            isBtc ? 0.7 : symbol === "XRP" ? 0.62 : 0.5,
-            cat
-          )
-        );
-        break;
-      case "geopolitics_banking":
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            "neutral",
-            "Tidak ada shock perbankan/geopolitik yang di-flag dari pipeline free-tier",
-            0.4,
-            cat
-          )
-        );
-        break;
-      case "etf_institutional":
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            isBtc ? "bullish" : isEth ? "neutral" : "neutral",
-            isBtc
-              ? "ETF spot BTC adalah kanal institusi utama (arah net inflow perlu verifikasi manual berkala)"
-              : isEth
-                ? "ETF ETH ada; inflow sering lebih lemah vs BTC — netral sampai data inflow diisi"
-                : "Belum ada ETF spot setara untuk aset ini",
-            isBtc ? 0.8 : isEth ? 0.55 : 0.4,
-            cat
-          )
-        );
-        break;
-      case "corp_adoption":
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            isBtc || symbol === "LINK" ? "bullish" : "neutral",
-            isBtc
-              ? "Treasury korporasi publik historis fokus BTC"
-              : symbol === "LINK"
-                ? "Oracle enterprise / data feeds — utility institusi on-chain"
-                : "Adopsi korporasi tidak diverifikasi otomatis — netral",
-            isBtc ? 0.65 : symbol === "LINK" ? 0.62 : 0.45,
-            cat
-          )
-        );
-        break;
-      case "whale_exchange_flows":
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            momBias,
-            "Proxy: momentum harga 24h (on-chain whale flow perlu API berbayar) — " +
-              momNote,
-            momBias === "neutral" ? 0.5 : 0.7,
-            cat
-          )
-        );
-        break;
-      case "stablecoin_supply":
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            "neutral",
-            "Suplai stablecoin tidak di-fetch live di free-tier; netral dengan alasan eksplisit",
-            0.5,
-            cat
-          )
-        );
-        break;
-      case "exchange_listing":
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            "neutral",
-            "Aset di watchlist sudah liquid di bursa utama — listing jenuh",
-            0.35,
-            cat
-          )
-        );
-        break;
-      case "liquidations_oi":
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            momBias === "bullish"
-              ? "bullish"
-              : momBias === "bearish"
-                ? "bearish"
-                : "neutral",
-            "OI/likuidasi detail butuh API derivatif; memakai arah momentum sebagai proxy kasar",
-            0.55,
-            cat
-          )
-        );
-        break;
-      case "funding_rate":
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            "neutral",
-            "Funding rate futures tidak di-fetch di free-tier pipeline; netral sampai data diisi",
-            0.5,
-            cat
-          )
-        );
-        break;
-      case "sentiment_fng":
-        out.push(
-          factor(def.key, def.label, fngBias, fngNote, fngWeight, cat)
-        );
-        break;
-      case "hack_exploit_risk":
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            "neutral",
-            "Tidak ada event hack/exploit yang di-flag otomatis untuk aset ini",
-            0.4,
-            cat
-          )
-        );
-        break;
-      case "ecosystem_tvl_users":
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            isSol || isL2 || symbol === "SUI" || symbol === "AVAX"
-              ? "bullish"
-              : isEth
-                ? "neutral"
-                : isBtc
-                  ? "bullish"
-                  : "neutral",
-            isSol || symbol === "SUI" || symbol === "AVAX"
-              ? "Aktivitas smart-contract / L1 alternatif sering memimpin kategori throughput"
-              : isL2
-                ? "L2 menampung migrasi aktivitas dari L1 — utility fee capture bergeser"
-                : isEth
-                  ? "TVL L1 vs L2 bergeser — utility tersebar"
-                  : isBtc
-                    ? "Utilitas settlement + Lightning stabil sebagai base layer"
-                    : "Utility dinilai netral tanpa metrik TVL live",
-            isSol || symbol === "SUI" ? 0.8 : isL2 || symbol === "AVAX" ? 0.7 : isBtc ? 0.65 : 0.55,
-            cat
-          )
-        );
-        break;
-      default:
-        out.push(
-          factor(
-            def.key,
-            def.label,
-            "neutral",
-            "Belum ada sumber free-tier untuk faktor ini",
-            0.4,
-            cat
-          )
-        );
-    }
-  }
-
-  return out;
-}
-
-function levelsFromPrice(
-  price: number,
-  direction: Direction
-): { entry: number; stopLoss: number; takeProfit: number[]; riskReward: number } {
-  const riskPct = 0.025;
-  const rewardPct = 0.0625;
-  const digits = price >= 100 ? 0 : price >= 1 ? 4 : 6;
-  if (direction === "LONG") {
-    const entry = price;
-    const stopLoss = +((entry * (1 - riskPct)).toFixed(digits));
-    const tp1 = +((entry * (1 + rewardPct)).toFixed(digits));
-    const tp2 = +((entry * (1 + rewardPct * 1.5)).toFixed(digits));
-    const tp3 = +((entry * (1 + rewardPct * 2)).toFixed(digits));
-    return { entry, stopLoss, takeProfit: [tp1, tp2, tp3], riskReward: 2.5 };
-  }
-  const entry = price;
-  const stopLoss = +((entry * (1 + riskPct)).toFixed(digits));
-  const tp1 = +((entry * (1 - rewardPct)).toFixed(digits));
-  const tp2 = +((entry * (1 - rewardPct * 1.5)).toFixed(digits));
-  const tp3 = +((entry * (1 - rewardPct * 2)).toFixed(digits));
-  return { entry, stopLoss, takeProfit: [tp1, tp2, tp3], riskReward: 2.5 };
-}
-
-export type PipelineCandidate = Signal & {
-  confluenceScore: number;
-  publishReady: boolean;
-};
 
 export async function runSemiAutoPipeline(options?: {
   publish?: boolean;
-  symbols?: string[];
-}): Promise<{
-  candidates: PipelineCandidate[];
-  published: string[];
-  skipped: string[];
-  dryRun: boolean;
-  errors: string[];
-  source: SignalsRepositorySource;
-}> {
-  const symbols = options?.symbols ?? [...WATCHLIST];
-  const publish = options?.publish === true;
+  snapshot?: MarketUniverseSnapshot;
+  now?: Date;
+  loadSnapshot?: () => Promise<MarketUniverseSnapshot>;
+}): Promise<PipelineResult> {
   const repository = getSignalsRepository();
 
-  if (publish) {
+  // This guard intentionally runs before market reads or any repository operation.
+  if (options?.publish === true) {
     return {
       candidates: [],
+      universeSnapshot: null,
+      selectedAssets: [],
       published: [],
       skipped: [PUBLICATION_BLOCKED_REASON],
       dryRun: true,
       errors: [PUBLICATION_BLOCKED_REASON],
       source: repository.source,
+      publicationEnabled: false,
     };
   }
 
-  const [prices, fng] = await Promise.all([
-    getLivePrices(symbols),
-    getLiveFearAndGreed(),
-  ]);
+  try {
+    const snapshot = options?.snapshot ?? await (options?.loadSnapshot ?? fetchCoinGeckoMarketUniverse)();
+    const selection = selectSignalAssets(snapshot, options?.now ?? new Date());
+    const selectedAssets = selection.selected.map((asset) => ({
+      providerId: asset.providerId,
+      symbol: asset.symbol,
+      name: asset.name,
+      marketCapRank: asset.marketCapRank,
+      currentPrice: asset.currentPrice,
+      totalVolume: asset.totalVolume,
+      lastUpdated: asset.lastUpdated,
+    }));
+    const errors = selectedAssets.length === 15
+      ? []
+      : selection.blockedReasons;
 
-  const candidates: PipelineCandidate[] = [];
-  const published: string[] = [];
-  const skipped: string[] = [];
-  const errors: string[] = [];
-
-  for (const symbol of symbols) {
-    const live = prices[symbol.toUpperCase()];
-    if (!live) {
-      skipped.push(`${symbol}: no price`);
-      continue;
-    }
-
-    const factors = buildFactors(symbol, live.change24h, fng);
-    const confluence = calculateConfluence(factors);
-    const direction: Direction =
-      confluence.bias === "SHORT"
-        ? "SHORT"
-        : confluence.bias === "LONG"
-          ? "LONG"
-          : live.change24h != null && live.change24h < 0
-            ? "SHORT"
-            : "LONG";
-
-    const levels = levelsFromPrice(live.price, direction);
-    const publishReady = false;
-
-    const summaryParts = [
-      `Pipeline semi-auto ${direction} ${symbol} @ ${live.price}.`,
-      `Skor konfluensi ${confluence.score >= 0 ? "+" : ""}${confluence.score.toFixed(2)}, indeks alignment ${confluence.confidence}/100 (heuristik, bukan win rate), kategori sejalan ${confluence.alignedCategories}/4.`,
-      fng
-        ? `Fear & Greed ${fng.value} (${fng.classification}).`
-        : "Fear & Greed n/a.",
-      live.change24h != null
-        ? `24h ${live.change24h >= 0 ? "+" : ""}${live.change24h.toFixed(2)}%.`
-        : "",
-      "Output diagnostik: sebagian faktor memakai proxy/asumsi dan tidak memvalidasi entry.",
-    ];
-
-    const id = `pipe-${symbol.toLowerCase()}-${Date.now().toString(36)}`;
-    const candidate: PipelineCandidate = {
-      id,
-      symbol: symbol.toUpperCase(),
-      name: NAMES[symbol.toUpperCase()] ?? symbol,
-      direction,
-      entry: levels.entry,
-      stopLoss: levels.stopLoss,
-      takeProfit: levels.takeProfit,
-      riskReward: levels.riskReward,
-      confidence: confluence.confidence,
-      timeframe: "4H",
-      status: "active",
-      createdAt: new Date().toISOString(),
-      factors,
-      summary: summaryParts.filter(Boolean).join(" "),
-      confluenceScore: confluence.score,
-      publishReady,
+    return {
+      candidates: [],
+      universeSnapshot: {
+        universeVersion: snapshot.universeVersion,
+        snapshotId: snapshot.snapshotId,
+        source: snapshot.source,
+        currency: snapshot.currency,
+        fetchedAt: snapshot.fetchedAt,
+        requestedCount: snapshot.requestedCount,
+        pagesFetched: snapshot.pagesFetched,
+        complete: snapshot.complete,
+      },
+      selectedAssets,
+      published: [],
+      skipped: selection.blockedReasons,
+      dryRun: true,
+      errors,
+      source: repository.source,
+      publicationEnabled: false,
     };
-
-    candidates.push(candidate);
-    skipped.push(`${symbol}: ${PUBLICATION_BLOCKED_REASON}`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Market universe gagal dimuat";
+    return {
+      candidates: [],
+      universeSnapshot: null,
+      selectedAssets: [],
+      published: [],
+      skipped: [message],
+      dryRun: true,
+      errors: [message],
+      source: repository.source,
+      publicationEnabled: false,
+    };
   }
-
-  return { candidates, published, skipped, dryRun: true, errors, source: repository.source };
 }
 
-export { WATCHLIST };
+export { PUBLICATION_BLOCKED_REASON };
